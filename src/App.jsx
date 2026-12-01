@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback, Suspense, lazy } from "react";
+import { Routes, Route, Navigate, useLocation, useNavigate } from "react-router-dom";
 import {
   AlertCircle,
   AlertTriangle,
   ArrowRightLeft,
-  ArrowUp,
   BarChart3,
   Barcode,
   Bell,
@@ -13,7 +13,6 @@ import {
   Bot,
   Calendar,
   CheckCircle2,
-  ChevronDown,
   Clock,
   ExternalLink,
   Eye,
@@ -22,7 +21,7 @@ import {
   Filter,
   Globe,
   Hash,
-  LayoutDashboard,
+  LayoutTemplate,
   Lock,
   LogIn,
   LogOut,
@@ -47,53 +46,24 @@ import {
   X,
 } from "lucide-react";
 import { api } from "./services/api";
-import { initialBooks as seedBooks } from "./data/mockData";
-import { makeT, categoryEn, shelfEn } from "./i18n";
+import { makeT, shelfEn } from "./i18n";
+import { useStorefront } from "./hooks/useStorefront";
+import { StorefrontNavbar, StorefrontFooter, SafeImage } from "./components/storefront/StorefrontLayout";
+import HomePage from "./components/storefront/HomePage";
+import {
+  CatalogPage,
+  AboutPage,
+  NewsPage,
+  ContactPage,
+  SavedBooksPage,
+  LegalPage,
+} from "./components/storefront/PublicPages";
+import { ImageUploader } from "./components/admin/StorefrontWidgets";
+
+const StorefrontManager = lazy(() => import("./components/admin/StorefrontManager"));
 
 /* ═══════════════════════════════════════════════════════════
-   Routing — a tiny history-based router (no render-time nav)
-   ═══════════════════════════════════════════════════════════ */
-
-const ROUTES = [
-  "/",
-  "/login",
-  "/my-loans",
-  "/librarian",
-  "/librarian/circulation",
-  "/librarian/catalog",
-  "/librarian/reservations",
-  "/librarian/overdues",
-  "/admin",
-  "/admin/policies",
-  "/admin/audit",
-];
-
-function navigate(path) {
-  if (window.location.pathname === path) return;
-  window.history.pushState({}, "", path);
-  window.dispatchEvent(new PopStateEvent("popstate"));
-  window.scrollTo({ top: 0, behavior: "smooth" });
-}
-
-function useRouter() {
-  const [path, setPath] = useState(() => window.location.pathname);
-
-  useEffect(() => {
-    const onPop = () => setPath(window.location.pathname);
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
-
-  // Unknown route → fall back to the catalog (in an effect, never during render)
-  useEffect(() => {
-    if (!ROUTES.includes(path)) navigate("/");
-  }, [path]);
-
-  return path;
-}
-
-/* ═══════════════════════════════════════════════════════════
-   Demo accounts — these match server/db/seeds.sql exactly
+   Demo accounts — match server/db/seeds.sql
    ═══════════════════════════════════════════════════════════ */
 
 const DEMO_ACCOUNTS = [
@@ -104,7 +74,6 @@ const DEMO_ACCOUNTS = [
     nameAr: "أحمد محمود التميمي",
     nameEn: "Ahmed Mahmoud Al-Tamimi",
     icon: User,
-    home: "/",
   },
   {
     role: "librarian",
@@ -113,7 +82,6 @@ const DEMO_ACCOUNTS = [
     nameAr: "سليمان العبدلي",
     nameEn: "Sulaiman Al-Abdali",
     icon: BookMarked,
-    home: "/librarian",
   },
   {
     role: "admin",
@@ -122,23 +90,18 @@ const DEMO_ACCOUNTS = [
     nameAr: "د. هشام القاسمي",
     nameEn: "Dr. Hesham Al-Qasimi",
     icon: Shield,
-    home: "/admin",
   },
 ];
 
 const roleHome = (role) =>
-  role === "admin" ? "/admin" : role === "librarian" ? "/librarian" : "/";
+  role === "admin" ? "/admin/storefront" : role === "librarian" ? "/librarian" : "/";
 
 /* ═══════════════════════════════════════════════════════════
-   Catalog data helpers
+   Catalog data mapping (from MySQL REST API)
    ═══════════════════════════════════════════════════════════ */
-
-const FALLBACK_COVER =
-  "https://images.unsplash.com/photo-1507842217343-583bb7270b66?auto=format&fit=crop&w=800&q=80";
 
 const CART_KEY = "library_borrowing_cart";
 
-/** Restore the borrowing cart from localStorage, tolerating old/corrupt data. */
 function loadStoredCart() {
   try {
     const saved = JSON.parse(localStorage.getItem(CART_KEY) || "[]");
@@ -148,46 +111,49 @@ function loadStoredCart() {
   }
 }
 
-/** Merge a REST book with the bilingual seed record that shares its ISBN. */
-function toBook(remote, seed, index) {
-  const shelf = remote.shelf_location || seed?.shelf_location || "";
+function toBook(remote, index = 0) {
+  const shelfAr = remote.shelf_location || remote.shelfAr || "";
+  const shelfEnVal = remote.shelf_location_en || remote.shelfEn || shelfEn(shelfAr);
   return {
-    id: remote.id ?? seed?.id ?? index + 1,
-    isbn: remote.isbn || seed?.isbn || `978-000-000-${index}`,
-    title: remote.title || seed?.title || "",
-    titleEn: seed?.title_en || remote.title_en || remote.title || "",
-    author: remote.author_name || seed?.author || "",
-    authorEn: seed?.author_en || remote.author_name || "",
-    category: remote.category_name || seed?.category || "عام",
-    categoryEn:
-      seed?.category_en ||
-      categoryEn[remote.category_name || seed?.category] ||
-      remote.category_name ||
-      "General",
-    description: remote.description || seed?.description || "",
-    descriptionEn: seed?.description_en || remote.description || "",
-    shelf,
-    shelfEn: seed?.shelf_location_en || shelfEn(shelf),
-    language: remote.language || seed?.language || "العربية",
-    languageEn: seed?.language_en || "Arabic",
-    rating: Number(remote.rating ?? seed?.rating ?? 0),
-    reviews: Number(remote.ratings_count ?? seed?.ratings_count ?? 0),
-    available: Number(remote.available_copies ?? seed?.available_copies ?? 0),
-    total: Number(remote.total_copies ?? seed?.total_copies ?? 1),
-    year: String(remote.publication_year || seed?.publication_year || ""),
-    cover: remote.cover_url || seed?.cover_image || FALLBACK_COVER,
+    id: remote.id ?? index + 1,
+    isbn: remote.isbn || "",
+    title: remote.title || remote.titleAr || "",
+    titleAr: remote.title || remote.titleAr || "",
+    titleEn: remote.title_en || remote.titleEn || remote.title || "",
+    author: remote.author_name || remote.authorAr || remote.author || "",
+    authorAr: remote.author_name || remote.authorAr || remote.author || "",
+    authorEn: remote.author_name_en || remote.authorEn || remote.author_name || "",
+    category: remote.category_name || remote.categoryAr || remote.category || "",
+    categoryAr: remote.category_name || remote.categoryAr || remote.category || "",
+    categoryEn: remote.category_name_en || remote.categoryEn || remote.category_name || "",
+    categorySlug: remote.category_slug || remote.categorySlug || "",
+    category_ids: Array.isArray(remote.category_ids) ? remote.category_ids : [],
+    description: remote.description || remote.descriptionAr || "",
+    descriptionAr: remote.description || remote.descriptionAr || "",
+    descriptionEn: remote.description_en || remote.descriptionEn || remote.description || "",
+    shelf: shelfAr,
+    shelfAr,
+    shelfEn: shelfEnVal,
+    language: remote.language || remote.languageAr || "",
+    languageAr: remote.language || remote.languageAr || "",
+    languageEn: remote.language_en || remote.languageEn || remote.language || "",
+    rating: Number(remote.rating ?? 0),
+    reviews: Number(remote.ratings_count ?? remote.reviewsCount ?? 0),
+    available: Number(remote.available_copies ?? remote.available ?? 0),
+    reserved: Number(remote.reserved_copies ?? remote.reserved ?? 0),
+    total: Number(remote.total_copies ?? remote.total ?? 1),
+    year: String(remote.publication_year || remote.year || ""),
+    cover: remote.cover_url || remote.cover || "",
+    is_visible: remote.is_visible !== false,
   };
 }
 
-/** Offline catalog: the bilingual seed data on its own. */
-const OFFLINE_BOOKS = seedBooks.map((s, i) => toBook({}, s, i));
-
-const bookTitle = (b, lang) => (lang === "en" ? b.titleEn || b.title : b.title);
-const bookAuthor = (b, lang) => (lang === "en" ? b.authorEn || b.author : b.author);
-const bookCategory = (b, lang) => (lang === "en" ? b.categoryEn || b.category : b.category);
-const bookDesc = (b, lang) => (lang === "en" ? b.descriptionEn || b.description : b.description);
-const bookShelf = (b, lang) => (lang === "en" ? b.shelfEn || b.shelf : b.shelf);
-const bookLang = (b, lang) => (lang === "en" ? b.languageEn || b.language : b.language);
+const bookTitle = (b, lang) => (lang === "en" ? b.titleEn || b.title : b.titleAr || b.title);
+const bookAuthor = (b, lang) => (lang === "en" ? b.authorEn || b.author : b.authorAr || b.author);
+const bookCategory = (b, lang) => (lang === "en" ? b.categoryEn || b.category : b.categoryAr || b.category);
+const bookDesc = (b, lang) => (lang === "en" ? b.descriptionEn || b.description : b.descriptionAr || b.description);
+const bookShelf = (b, lang) => (lang === "en" ? b.shelfEn || b.shelf : b.shelfAr || b.shelf);
+const bookLang = (b, lang) => (lang === "en" ? b.languageEn || b.language : b.languageAr || b.language);
 
 const barcodeFor = (book, n) =>
   `BC-${String(book.id).padStart(3, "0")}-${String(n + 1).padStart(2, "0")}`;
@@ -201,7 +167,7 @@ function formatDate(date, lang) {
 }
 
 /* ═══════════════════════════════════════════════════════════
-   Seeded operational records (local, but fully mutable)
+   Operational records for Librarian & Admin Dashboards
    ═══════════════════════════════════════════════════════════ */
 
 const MEMBERS = [
@@ -211,7 +177,6 @@ const MEMBERS = [
 ];
 
 const memberName = (m, lang) => (lang === "en" ? m.nameEn : m.nameAr);
-
 const DAY = 86400000;
 
 function buildLoans(books) {
@@ -284,7 +249,7 @@ const INITIAL_AUDIT = [
 ];
 
 /* ═══════════════════════════════════════════════════════════
-   Primitives
+   Shared UI Primitives
    ═══════════════════════════════════════════════════════════ */
 
 function Button({ children, variant = "secondary", onClick, type = "button", disabled = false, className = "", title, ...rest }) {
@@ -319,13 +284,21 @@ function Badge({ status = "neutral", children }) {
   );
 }
 
-function Logo({ onClick }) {
+function Logo({ brand, onClick }) {
   return (
     <div className="logo" onClick={onClick} style={{ cursor: onClick ? "pointer" : "default" }}>
-      <span className="logo-mark"><BookOpen size={21} /></span>
+      {brand?.logoUrl ? (
+        <img
+          src={brand.logoUrl}
+          alt={brand.logoAlt || brand.name || "Logo"}
+          style={{ width: 38, height: 38, borderRadius: 10, objectFit: "contain" }}
+        />
+      ) : (
+        <span className="logo-mark"><BookOpen size={21} /></span>
+      )}
       <span>
-        <b>المكتبة الذكية</b>
-        <small>Smart Library <em>LMS 2026</em></small>
+        <b>{brand?.name || "Smart Library"}</b>
+        {brand?.tagline && <small>{brand.tagline}</small>}
       </span>
     </div>
   );
@@ -357,7 +330,6 @@ function PageTitle({ title, sub, action }) {
   );
 }
 
-/** Generic centred form modal, styled on the existing book-modal shell. */
 function FormModal({ title, onClose, onSubmit, submitLabel, children, t }) {
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
@@ -389,327 +361,22 @@ function FormModal({ title, onClose, onSubmit, submitLabel, children, t }) {
 }
 
 /* ═══════════════════════════════════════════════════════════
-   Public chrome
-   ═══════════════════════════════════════════════════════════ */
-
-function PublicNav({ t, lang, setLang, dark, setDark, onAI, path, currentUser, onLogout, loanCount, cartCount = 0, onCart }) {
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const go = (to) => { navigate(to); setMobileOpen(false); };
-
-  return (
-    <header className="public-nav">
-      <Logo onClick={() => go("/")} />
-      <nav className="nav-links">
-        <button className={`nav-link ${path === "/" ? "active" : ""}`} onClick={() => go("/")}>
-          <BookOpen size={17} />{t("nav.catalog")}
-        </button>
-        <button className={`nav-link ${path === "/my-loans" ? "active" : ""}`} onClick={() => go("/my-loans")}>
-          <Clock size={17} />{t("nav.loans")}
-          {loanCount > 0 && <span className="count">{loanCount}</span>}
-        </button>
-        <button className="nav-link ai-link" onClick={() => { onAI(); setMobileOpen(false); }}>
-          <Sparkles size={17} />{t("nav.assistant")}
-        </button>
-      </nav>
-      <div className="nav-tools">
-        <Button variant="ghost" className="icon-btn cart-nav-btn" onClick={onCart} title={t("nav.cart")}>
-          <ShoppingCart size={18} />
-          {cartCount > 0 && <span className="count cart-count">{cartCount}</span>}
-        </Button>
-        <Button variant="ghost" className="icon-btn" onClick={() => setDark(!dark)} title={t("nav.toggleTheme")}>
-          {dark ? <Sun size={18} /> : <Moon size={18} />}
-        </Button>
-        <Button variant="ghost" onClick={() => setLang(lang === "ar" ? "en" : "ar")} title={t("nav.changeLanguage")}>
-          <Globe size={17} />{lang === "ar" ? "EN" : "ع"}
-        </Button>
-        {currentUser ? (
-          <div className="nav-user">
-            {currentUser.role === "admin" && (
-              <Button variant="secondary" onClick={() => go("/admin")}><Shield size={16} />{t("nav.adminPanel")}</Button>
-            )}
-            {currentUser.role === "librarian" && (
-              <Button variant="secondary" onClick={() => go("/librarian")}><LayoutDashboard size={16} />{t("nav.librarianPanel")}</Button>
-            )}
-            <span className="nav-avatar" title={currentUser.name}>{currentUser.name?.charAt(0) || "U"}</span>
-            <Button variant="ghost" className="icon-btn" onClick={onLogout} title={t("nav.signOut")}><LogOut size={17} /></Button>
-          </div>
-        ) : (
-          <Button variant="primary" onClick={() => go("/login")}><LogIn size={17} />{t("nav.signIn")}</Button>
-        )}
-        <Button variant="ghost" className="menu-btn" onClick={() => setMobileOpen(!mobileOpen)} title={mobileOpen ? t("nav.closeMenu") : t("nav.openMenu")}>
-          {mobileOpen ? <X /> : <Menu />}
-        </Button>
-      </div>
-      {mobileOpen && (
-        <div className="mobile-nav">
-          <Button variant="ghost" onClick={() => go("/")}><BookOpen size={18} />{t("nav.catalog")}</Button>
-          <Button variant="ghost" onClick={() => go("/my-loans")}><Clock size={18} />{t("nav.loans")}</Button>
-          <Button variant="ghost" onClick={() => { onCart(); setMobileOpen(false); }}>
-            <ShoppingCart size={18} />{t("nav.cart")}
-            {cartCount > 0 && <span className="count">{cartCount}</span>}
-          </Button>
-          <Button variant="ai" onClick={() => { onAI(); setMobileOpen(false); }}><Sparkles size={18} />{t("nav.assistant")}</Button>
-          {currentUser?.role === "admin" && (
-            <Button variant="secondary" onClick={() => go("/admin")}><Shield size={18} />{t("nav.adminPanel")}</Button>
-          )}
-          {currentUser?.role === "librarian" && (
-            <Button variant="secondary" onClick={() => go("/librarian")}><LayoutDashboard size={18} />{t("nav.librarianPanel")}</Button>
-          )}
-          {currentUser ? (
-            <Button variant="danger" onClick={() => { onLogout(); setMobileOpen(false); }}><LogOut size={18} />{t("nav.signOut")}</Button>
-          ) : (
-            <Button variant="primary" onClick={() => go("/login")}><LogIn size={18} />{t("nav.signIn")}</Button>
-          )}
-        </div>
-      )}
-    </header>
-  );
-}
-
-function AIBanner({ t, onAI }) {
-  return (
-    <section className="ai-banner">
-      <span className="ai-orb"><Sparkles size={25} /></span>
-      <div>
-        <span className="eyebrow">{t("banner.eyebrow")}</span>
-        <h1>{t("banner.title")}</h1>
-        <p>{t("banner.desc")}</p>
-      </div>
-      <div className="banner-actions">
-        <Button variant="ai" onClick={() => onAI(t("banner.promptMysteryFull"))}>
-          <Sparkles size={16} />{t("banner.promptMystery")}
-        </Button>
-        <Button onClick={() => onAI(t("banner.promptAIFull"))}>
-          <BookOpen size={16} />{t("banner.promptAI")}
-        </Button>
-      </div>
-    </section>
-  );
-}
-
-function BookCard({ book, lang, t, onDetails, onReserve, onAddToCart, inCart }) {
-  const pct = Math.min(100, Math.round((book.available / (book.total || 1)) * 100));
-  return (
-    <article className="book-card">
-      <div className="cover-wrap" onClick={onDetails}>
-        <img
-          src={book.cover}
-          alt={bookTitle(book, lang)}
-          loading="lazy"
-          onError={(e) => { e.currentTarget.src = FALLBACK_COVER; }}
-        />
-        <Badge status={book.available > 0 ? "available" : "reserved"}>
-          {book.available > 0 ? t("book.availableCount", { n: book.available }) : t("status.waitlist")}
-        </Badge>
-        <span className="rating">
-          <Star size={13} fill="currentColor" />{book.rating} <small>({book.reviews})</small>
-        </span>
-        <div className="cover-meta">
-          <span>{bookCategory(book, lang)}</span>
-          <span><Calendar size={13} />{book.year}</span>
-        </div>
-      </div>
-      <div className="book-body">
-        <button className="title-link" onClick={onDetails}>{bookTitle(book, lang)}</button>
-        <p className="author">{t("common.by")} {bookAuthor(book, lang)}</p>
-        <p className="description">{bookDesc(book, lang)}</p>
-        <div className="book-info">
-          <span><MapPin size={14} />{bookShelf(book, lang)}</span>
-          <span dir="ltr"><Hash size={14} />{book.isbn}</span>
-          <div className="availability">
-            <span>{t("book.copiesOf", { n: book.available, total: book.total })}</span>
-            <div className="progress"><i style={{ width: `${pct}%` }} /></div>
-          </div>
-        </div>
-        <div className="card-actions">
-          <Button onClick={onDetails}><BookOpen size={16} />{t("book.view")}</Button>
-          <Button variant={book.available > 0 ? "primary" : "ai"} onClick={() => onReserve(book)}>
-            {book.available > 0 ? <BookmarkCheck size={16} /> : <Clock size={16} />}
-            {book.available > 0 ? t("book.hold") : t("book.queue")}
-          </Button>
-          <Button
-            variant="ghost"
-            className="cart-add-btn"
-            onClick={() => onAddToCart(book)}
-            disabled={inCart}
-            title={inCart ? t("book.inCart") : t("book.addToCart")}
-            aria-label={inCart ? t("book.inCart") : t("book.addToCart")}
-          >
-            {inCart ? <CheckCircle2 size={17} /> : <ShoppingCart size={17} />}
-          </Button>
-        </div>
-      </div>
-    </article>
-  );
-}
-
-function Footer({ t, onAI }) {
-  return (
-    <footer>
-      <div className="footer-highlights">
-        <div><Sparkles /><span><b>{t("footer.h1Title")}</b><small>{t("footer.h1Sub")}</small></span></div>
-        <div><Barcode /><span><b>{t("footer.h2Title")}</b><small>{t("footer.h2Sub")}</small></span></div>
-        <div><ShieldCheck /><span><b>{t("footer.h3Title")}</b><small>{t("footer.h3Sub")}</small></span></div>
-      </div>
-      <div className="footer-main">
-        <div>
-          <Logo onClick={() => navigate("/")} />
-          <p>{t("footer.brandDesc")}</p>
-          <span className="online"><i />{t("footer.online")}</span>
-        </div>
-        <div>
-          <b>{t("footer.discovery")}</b>
-          <button onClick={() => navigate("/")}>{t("footer.browseAll")}</button>
-          <button onClick={() => onAI(t("banner.promptAIFull"))}>{t("footer.techRefs")}</button>
-          <button onClick={() => onAI(t("footer.promptHistory"))}>{t("footer.litHistory")}</button>
-        </div>
-        <div>
-          <b>{t("footer.memberServices")}</b>
-          <button onClick={() => navigate("/my-loans")}>{t("footer.myLoans")}</button>
-          <button onClick={() => onAI(t("footer.promptPolicy"))}>{t("footer.lendingRules")}</button>
-          <button onClick={() => navigate("/login")}>{t("footer.staffSignIn")}</button>
-        </div>
-        <div className="footer-contact">
-          <b>{t("footer.hoursContact")}</b>
-          <span><Clock size={16} />{t("footer.hours")}</span>
-          <span><MapPin size={16} />{t("footer.location")}</span>
-          <span><Mail size={16} /><span dir="ltr">info@smartlibrary.sa</span></span>
-        </div>
-      </div>
-      <div className="footer-bottom">
-        <span>{t("footer.copyright")}</span>
-        <Button variant="ghost" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}>
-          {t("footer.backToTop")} <ArrowUp size={15} />
-        </Button>
-      </div>
-    </footer>
-  );
-}
-
-/* ═══════════════════════════════════════════════════════════
-   Public catalog
-   ═══════════════════════════════════════════════════════════ */
-
-function Catalog({ books, lang, t, onAI, onDetails, onReserve, initialQuery, onAddToCart, cartIds }) {
-  const [search, setSearch] = useState(initialQuery || "");
-  const [category, setCategory] = useState("");
-  const [availability, setAvailability] = useState("all");
-
-  useEffect(() => { if (initialQuery) setSearch(initialQuery); }, [initialQuery]);
-
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return books.filter((b) => {
-      if (category && b.category !== category) return false;
-      if (availability === "available" && b.available === 0) return false;
-      if (availability === "borrowed" && b.available > 0) return false;
-      if (!q) return true;
-      return `${b.title} ${b.titleEn} ${b.author} ${b.authorEn} ${b.isbn} ${b.category} ${b.categoryEn}`
-        .toLowerCase()
-        .includes(q);
-    });
-  }, [books, search, category, availability]);
-
-  const categories = useMemo(() => [...new Set(books.map((b) => b.category))], [books]);
-  const clear = () => { setSearch(""); setCategory(""); setAvailability("all"); };
-
-  return (
-    <>
-      <main className="public-main">
-        <AIBanner t={t} onAI={onAI} />
-        <section className="filter-card">
-          <label className="search-field">
-            <Search size={19} />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={t("catalog.searchPlaceholder")}
-              aria-label={t("common.search")}
-            />
-            {search && <button onClick={() => setSearch("")} title={t("common.close")}><X size={16} /></button>}
-          </label>
-          <label className="select-field">
-            <BookMarked size={17} />
-            <select value={category} onChange={(e) => setCategory(e.target.value)} aria-label={t("catalog.allCategories")}>
-              <option value="">{t("catalog.allCategories")}</option>
-              {categories.map((c) => (
-                <option key={c} value={c}>{lang === "en" ? categoryEn[c] || c : c}</option>
-              ))}
-            </select>
-            <ChevronDown size={15} />
-          </label>
-          <label className="select-field">
-            <CheckCircle2 size={17} />
-            <select value={availability} onChange={(e) => setAvailability(e.target.value)} aria-label={t("catalog.allBooks")}>
-              <option value="all">{t("catalog.allBooks")}</option>
-              <option value="available">{t("catalog.availableNow")}</option>
-              <option value="borrowed">{t("catalog.borrowedNow")}</option>
-            </select>
-            <ChevronDown size={15} />
-          </label>
-          <Button className="filter-button" onClick={clear}>
-            <Filter size={17} />{t("catalog.resetFilters")}
-          </Button>
-        </section>
-
-        <div className="results-head">
-          <div>
-            <span className="eyebrow">{t("catalog.eyebrow")}</span>
-            <h2><b>{filtered.length}</b> {t("catalog.resultsCount")}</h2>
-          </div>
-          <p><MapPin size={15} />{t("catalog.shelfNote")}</p>
-        </div>
-
-        {filtered.length ? (
-          <section className="book-grid">
-            {filtered.map((book) => (
-              <BookCard
-                key={book.isbn || book.id}
-                book={book}
-                lang={lang}
-                t={t}
-                onDetails={() => onDetails(book)}
-                onReserve={onReserve}
-                onAddToCart={onAddToCart}
-                inCart={cartIds?.has(book.id) || cartIds?.has(book.isbn)}
-              />
-            ))}
-          </section>
-        ) : (
-          <div className="empty">
-            <span><BookOpen /></span>
-            <h2>{t("catalog.emptyTitle")}</h2>
-            <p>{t("catalog.emptyDesc")}</p>
-            <div>
-              <Button onClick={clear}>{t("catalog.clearFilters")}</Button>
-              <Button variant="ai" onClick={() => onAI(search)}>
-                <Sparkles size={16} />{t("catalog.aiSearch")}
-              </Button>
-            </div>
-          </div>
-        )}
-      </main>
-      <Footer t={t} onAI={onAI} />
-    </>
-  );
-}
-
-/* ═══════════════════════════════════════════════════════════
-   Dashboard chrome
+   Dashboard Chrome (Admin & Librarian)
    ═══════════════════════════════════════════════════════════ */
 
 const librarianNav = [
-  ["/librarian", "dash.title", BarChart3],
-  ["/librarian/circulation", "dash.circulationDesk", ArrowRightLeft],
-  ["/librarian/catalog", "cat.title", BookMarked],
-  ["/librarian/reservations", "res.title", Clock],
-  ["/librarian/overdues", "ovd.title", AlertTriangle],
+  ["/librarian", BarChart3],
+  ["/librarian/circulation", ArrowRightLeft],
+  ["/librarian/catalog", BookMarked],
+  ["/librarian/reservations", Clock],
+  ["/librarian/overdues", AlertTriangle],
 ];
 
 const adminNav = [
-  ["/admin", "staff.title", Users],
-  ["/admin/policies", "pol.title", Settings],
-  ["/admin/audit", "audit.title", FileText],
+  ["/admin/storefront", LayoutTemplate],
+  ["/admin", Users],
+  ["/admin/policies", Settings],
+  ["/admin/audit", FileText],
 ];
 
 const SHORT_NAV_LABEL = {
@@ -718,24 +385,26 @@ const SHORT_NAV_LABEL = {
   "/librarian/catalog": { ar: "إدارة الفهرس", en: "Catalog" },
   "/librarian/reservations": { ar: "الحجوزات", en: "Reservations" },
   "/librarian/overdues": { ar: "المتأخرات والغرامات", en: "Overdues & fines" },
+  "/admin/storefront": { ar: "مدير الواجهة العامة", en: "Storefront Manager" },
   "/admin": { ar: "إدارة الموظفين", en: "Staff management" },
   "/admin/policies": { ar: "السياسات", en: "Policies" },
   "/admin/audit": { ar: "سجل التدقيق", en: "Audit log" },
 };
 
-function Sidebar({ path, admin, dark, setDark, lang, setLang, t, onAI, open, setOpen, onLogout, currentUser, counts, onBell }) {
+function Sidebar({ path, admin, dark, setDark, lang, setLang, t, brand, onAI, open, setOpen, onLogout, currentUser, counts, onBell }) {
+  const navigate = useNavigate();
   const links = admin ? adminNav : librarianNav;
   const go = (to) => { navigate(to); setOpen(false); };
 
   return (
     <aside className={`sidebar ${open ? "sidebar-open" : ""}`}>
       <div className="sidebar-mobile-head">
-        <Logo onClick={() => go("/")} />
+        <Logo brand={brand} onClick={() => go("/")} />
         <Button variant="ghost" className="icon-btn" onClick={() => setOpen(false)} title={t("nav.closeMenu")}><X /></Button>
       </div>
-      <Logo onClick={() => go(admin ? "/admin" : "/librarian")} />
+      <Logo brand={brand} onClick={() => go(admin ? "/admin/storefront" : "/librarian")} />
       <div className="user-card">
-        <span>{currentUser?.name?.charAt(0) || (admin ? "ه" : "س")}</span>
+        <span>{currentUser?.name?.charAt(0) || (admin ? "A" : "L")}</span>
         <div>
           <b>{currentUser?.name || "—"}</b>
           <small>{admin ? t("login.roleAdmin") : t("login.roleLibrarian")}</small>
@@ -743,12 +412,16 @@ function Sidebar({ path, admin, dark, setDark, lang, setLang, t, onAI, open, set
       </div>
       <small className="side-label">{t("topbar.mainMenu")}</small>
       <nav>
-        {links.map(([href, , Icon]) => {
+        {links.map(([href, Icon]) => {
           const badge =
             href === "/librarian/reservations" ? counts.reservations :
             href === "/librarian/overdues" ? counts.overdues : 0;
+          const isActive =
+            href === "/admin/storefront"
+              ? path.startsWith("/admin/storefront")
+              : path === href;
           return (
-            <button key={href} className={path === href ? "active" : ""} onClick={() => go(href)}>
+            <button key={href} className={isActive ? "active" : ""} onClick={() => go(href)}>
               <Icon size={19} />
               {SHORT_NAV_LABEL[href][lang]}
               {badge > 0 && (
@@ -806,7 +479,8 @@ function NotificationPanel({ t, onClose }) {
 }
 
 function Topbar({ t, lang, admin, onMenu, onSearch }) {
-  const [query, setQuery] = useState("");
+  const navigate = useNavigate();
+  const [queryStr, setQueryStr] = useState("");
   const [bellOpen, setBellOpen] = useState(false);
   const today = useMemo(
     () => new Date().toLocaleDateString(lang === "ar" ? "ar-EG" : "en-GB", {
@@ -817,7 +491,7 @@ function Topbar({ t, lang, admin, onMenu, onSearch }) {
 
   const submit = (e) => {
     e.preventDefault();
-    if (query.trim()) onSearch(query.trim());
+    if (queryStr.trim()) onSearch(queryStr.trim());
   };
 
   return (
@@ -830,8 +504,8 @@ function Topbar({ t, lang, admin, onMenu, onSearch }) {
       <form className="top-search" onSubmit={submit}>
         <Search size={17} />
         <input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          value={queryStr}
+          onChange={(e) => setQueryStr(e.target.value)}
           placeholder={admin ? t("topbar.searchAdmin") : t("topbar.searchLibrarian")}
           title={t("topbar.searchHint")}
         />
@@ -849,7 +523,7 @@ function Topbar({ t, lang, admin, onMenu, onSearch }) {
 }
 
 /* ═══════════════════════════════════════════════════════════
-   Librarian — dashboard
+   Librarian — Dashboard, Circulation, Catalog, Reservations, Overdues
    ═══════════════════════════════════════════════════════════ */
 
 function Kpi({ label, value, sub, type, icon: Icon }) {
@@ -862,6 +536,7 @@ function Kpi({ label, value, sub, type, icon: Icon }) {
 }
 
 function Dashboard({ t, lang, books, loans, reservations, fines, audit, onIssue, onReturn }) {
+  const navigate = useNavigate();
   const [quickMode, setQuickMode] = useState("issue");
   const [barcode, setBarcode] = useState("");
   const [memberCode, setMemberCode] = useState("");
@@ -980,7 +655,7 @@ function Dashboard({ t, lang, books, loans, reservations, fines, audit, onIssue,
           <section className="panel compact">
             <div className="panel-head"><h3>{t("dash.inventory")}</h3><Users size={18} /></div>
             <div className="stat-list">
-              <span>{t("dash.registeredMembers")} <b>{MEMBERS.length * 281}</b></span>
+              <span>{t("dash.registeredMembers")} <b>{MEMBERS.length}</b></span>
               <span>{t("dash.utilization")} <b>{totalCopies ? Math.round(((totalCopies - availableCopies) / totalCopies) * 100) : 0}%</b></span>
               <span>{t("dash.avgLoans")} <b>{(activeLoans.length / MEMBERS.length).toFixed(1)}</b></span>
               <span>{t("dash.unpaidFines")} <b className="danger-text">{unpaid} {t("common.egp")}</b></span>
@@ -1002,10 +677,6 @@ function Dashboard({ t, lang, books, loans, reservations, fines, audit, onIssue,
     </div>
   );
 }
-
-/* ═══════════════════════════════════════════════════════════
-   Librarian — circulation desk
-   ═══════════════════════════════════════════════════════════ */
 
 function Circulation({ t, lang, books, loans, policies, onIssue, onReturn }) {
   const [mode, setMode] = useState("issue");
@@ -1106,7 +777,7 @@ function Circulation({ t, lang, books, loans, policies, onIssue, onReturn }) {
               </div>
               {matchedBook ? (
                 <div className="copy-preview">
-                  <img src={matchedBook.cover} alt="" onError={(e) => { e.currentTarget.src = FALLBACK_COVER; }} />
+                  <SafeImage src={matchedBook.cover} alt={bookTitle(matchedBook, lang)} width={58} height={76} />
                   <div>
                     <Badge status={lateDays ? "overdue" : "available"}>
                       {lateDays ? t("circ.overdueDays", { n: lateDays }) : t("status.available")}
@@ -1166,16 +837,23 @@ function Circulation({ t, lang, books, loans, policies, onIssue, onReturn }) {
   );
 }
 
-/* ═══════════════════════════════════════════════════════════
-   Librarian — catalog management
-   ═══════════════════════════════════════════════════════════ */
-
-function CatalogAdmin({ t, lang, books, onDetails, onAddBook }) {
+function CatalogAdmin({ t, lang, books, categories = [], onDetails, onAddBook, onToggleBookVisible, onToast }) {
   const [search, setSearch] = useState("");
   const [showModal, setShowModal] = useState(false);
   const [form, setForm] = useState({
-    title: "", author: "", isbn: "", category: "ذكاء اصطناعي وتكنولوجيا",
-    year: "2026", shelf: "جناح التقنية - رف CS-20", copies: 3, description: "",
+    title: "",
+    title_en: "",
+    author: "",
+    author_en: "",
+    isbn: "",
+    category_id: categories[0]?.id || 1,
+    year: String(new Date().getFullYear()),
+    shelf: "General Stacks",
+    copies: 3,
+    cover_url: "",
+    description: "",
+    description_en: "",
+    is_visible: true,
   });
 
   const filtered = useMemo(() => {
@@ -1186,11 +864,25 @@ function CatalogAdmin({ t, lang, books, onDetails, onAddBook }) {
     );
   }, [books, search]);
 
-  const submit = () => {
-    if (!form.title.trim() || !form.author.trim() || !form.isbn.trim()) return;
-    onAddBook(form);
+  const submit = async () => {
+    if ((!form.title.trim() && !form.title_en.trim()) || (!form.author.trim() && !form.author_en.trim()) || !form.isbn.trim()) return;
+    await onAddBook(form);
     setShowModal(false);
-    setForm({ title: "", author: "", isbn: "", category: "ذكاء اصطناعي وتكنولوجيا", year: "2026", shelf: "جناح التقنية - رف CS-20", copies: 3, description: "" });
+    setForm({
+      title: "",
+      title_en: "",
+      author: "",
+      author_en: "",
+      isbn: "",
+      category_id: categories[0]?.id || 1,
+      year: String(new Date().getFullYear()),
+      shelf: "General Stacks",
+      copies: 3,
+      cover_url: "",
+      description: "",
+      description_en: "",
+      is_visible: true,
+    });
   };
 
   return (
@@ -1208,11 +900,15 @@ function CatalogAdmin({ t, lang, books, onDetails, onAddBook }) {
       </section>
       <DataTable
         empty={t("common.noResults")}
-        columns={[t("cat.colBook"), t("cat.colCategory"), t("cat.colShelf"), t("cat.colTotal"), t("cat.colAvailable"), t("cat.colBarcodes"), t("cat.colActions")]}
+        columns={[t("cat.colBook"), t("cat.colCategory"), t("cat.colShelf"), t("cat.colTotal"), t("cat.colAvailable"), t("cat.colActions")]}
         rows={filtered.map((b) => [
           <span key="bk" className="table-book">
-            <img src={b.cover} alt="" onError={(e) => { e.currentTarget.src = FALLBACK_COVER; }} />
-            <span><b>{bookTitle(b, lang)}</b><small>{bookAuthor(b, lang)}</small><code dir="ltr">{b.isbn}</code></span>
+            <SafeImage src={b.cover} alt={bookTitle(b, lang)} width={42} height={56} />
+            <span>
+              <b>{bookTitle(b, lang)}</b>
+              <small>{bookAuthor(b, lang)}</small>
+              <code dir="ltr">{b.isbn}</code>
+            </span>
           </span>,
           <Badge key="cat">{bookCategory(b, lang)}</Badge>,
           <span key="sh" className="with-icon"><MapPin />{bookShelf(b, lang)}</span>,
@@ -1220,66 +916,79 @@ function CatalogAdmin({ t, lang, books, onDetails, onAddBook }) {
           <Badge key="avail" status={b.available > 0 ? "available" : "borrowed"}>
             {b.available > 0 ? t("book.availableCount", { n: b.available }) : t("status.fullyBorrowed")}
           </Badge>,
-          <span key="bcs" className="barcode-cluster">
-            {Array.from({ length: Math.min(b.total, 3) }, (_, n) => <code key={n}>{barcodeFor(b, n)}</code>)}
+          <span key="acts" className="row-actions">
+            <Button onClick={() => onToggleBookVisible(b)} title={b.is_visible ? "Hide" : "Show"}>
+              {b.is_visible ? <Eye size={14} /> : <EyeOff size={14} />}
+            </Button>
+            <Button onClick={() => onDetails(b)}>{t("common.manage")}</Button>
           </span>,
-          <Button key="btn" onClick={() => onDetails(b)}>{t("common.manage")}</Button>,
         ])}
       />
 
       {showModal && (
         <FormModal t={t} title={t("cat.modalTitle")} submitLabel={t("cat.saveBook")} onClose={() => setShowModal(false)} onSubmit={submit}>
-          <label className="form-group">
-            <span>{t("cat.fieldTitle")}</span>
-            <input required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-          </label>
           <div className="form-row">
             <label className="form-group">
-              <span>{t("cat.fieldAuthor")}</span>
-              <input required value={form.author} onChange={(e) => setForm({ ...form, author: e.target.value })} />
+              <span>{t("cat.fieldTitle")} (EN)</span>
+              <input dir="ltr" required value={form.title_en} onChange={(e) => setForm({ ...form, title_en: e.target.value })} />
             </label>
+            <label className="form-group">
+              <span>{t("cat.fieldTitle")} (AR)</span>
+              <input dir="rtl" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+            </label>
+          </div>
+          <div className="form-row">
+            <label className="form-group">
+              <span>{t("cat.fieldAuthor")} (EN)</span>
+              <input dir="ltr" required value={form.author_en} onChange={(e) => setForm({ ...form, author_en: e.target.value })} />
+            </label>
+            <label className="form-group">
+              <span>{t("cat.fieldAuthor")} (AR)</span>
+              <input dir="rtl" value={form.author} onChange={(e) => setForm({ ...form, author: e.target.value })} />
+            </label>
+          </div>
+          <div className="form-row">
             <label className="form-group">
               <span>{t("cat.fieldIsbn")}</span>
               <input required dir="ltr" placeholder="978-xxx-xxx-xxx-x" value={form.isbn} onChange={(e) => setForm({ ...form, isbn: e.target.value })} />
             </label>
-          </div>
-          <div className="form-row">
             <label className="form-group">
               <span>{t("cat.fieldCategory")}</span>
-              <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
-                {Object.keys(categoryEn).map((c) => (
-                  <option key={c} value={c}>{lang === "en" ? categoryEn[c] : c}</option>
+              <select value={form.category_id} onChange={(e) => setForm({ ...form, category_id: Number(e.target.value) })}>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>{lang === "en" ? (c.nameEn || c.name) : (c.nameAr || c.name)}</option>
                 ))}
               </select>
             </label>
-            <label className="form-group">
-              <span>{t("cat.fieldYear")}</span>
-              <input type="number" min="1900" max="2100" value={form.year} onChange={(e) => setForm({ ...form, year: e.target.value })} />
-            </label>
           </div>
           <div className="form-row">
             <label className="form-group">
-              <span>{t("cat.fieldShelf")}</span>
-              <input value={form.shelf} onChange={(e) => setForm({ ...form, shelf: e.target.value })} />
+              <span>{t("cat.fieldYear")}</span>
+              <input type="number" min="1900" max="2100" value={form.year} onChange={(e) => setForm({ ...form, year: e.target.value })} />
             </label>
             <label className="form-group">
               <span>{t("cat.fieldCopies")}</span>
               <input type="number" min="1" max="20" value={form.copies} onChange={(e) => setForm({ ...form, copies: Number(e.target.value) })} />
             </label>
           </div>
+          <ImageUploader
+            compact
+            useStaffEndpoint
+            lang={lang}
+            onToast={onToast}
+            label={lang === "ar" ? "غلاف الكتاب" : "Book Cover Image"}
+            value={form.cover_url}
+            onChange={(url) => setForm({ ...form, cover_url: url })}
+          />
           <label className="form-group">
             <span>{t("cat.fieldDescription")}</span>
-            <textarea rows={3} placeholder={t("cat.descriptionPlaceholder")} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+            <textarea rows={2} placeholder={t("cat.descriptionPlaceholder")} value={form.description_en} onChange={(e) => setForm({ ...form, description_en: e.target.value, description: e.target.value })} />
           </label>
         </FormModal>
       )}
     </div>
   );
 }
-
-/* ═══════════════════════════════════════════════════════════
-   Librarian — reservations
-   ═══════════════════════════════════════════════════════════ */
 
 function Reservations({ t, lang, books, reservations, onNotify, onCancel }) {
   const [filter, setFilter] = useState("active");
@@ -1338,10 +1047,6 @@ function Reservations({ t, lang, books, reservations, onNotify, onCancel }) {
     </div>
   );
 }
-
-/* ═══════════════════════════════════════════════════════════
-   Librarian — overdues & fines
-   ═══════════════════════════════════════════════════════════ */
 
 function Overdues({ t, lang, books, loans, fines, policies, onReturn, onSettle }) {
   const [tab, setTab] = useState("overdue");
@@ -1427,7 +1132,7 @@ function Overdues({ t, lang, books, loans, fines, policies, onReturn, onSettle }
 }
 
 /* ═══════════════════════════════════════════════════════════
-   Admin — staff, policies, audit
+   Admin — Staff, Policies, Audit
    ═══════════════════════════════════════════════════════════ */
 
 function Staff({ t, lang, staff, onAddStaff }) {
@@ -1506,9 +1211,7 @@ function Policies({ t, policies, onSave, onReset }) {
   ];
 
   return (
-    <form
-      onSubmit={(e) => { e.preventDefault(); onSave(form); }}
-    >
+    <form onSubmit={(e) => { e.preventDefault(); onSave(form); }}>
       <PageTitle title={t("pol.title")} sub={t("pol.sub")} />
       <div className="two-col">
         <section className="panel form-panel">
@@ -1564,7 +1267,6 @@ function Policies({ t, policies, onSave, onReset }) {
 function Audit({ t, lang, audit }) {
   const [search, setSearch] = useState("");
   const [action, setAction] = useState("all");
-
   const actions = ["audit.actIssue", "audit.actReturn", "audit.actSettle", "audit.actPolicies", "audit.actAddBook"];
 
   const rows = useMemo(() => {
@@ -1573,7 +1275,7 @@ function Audit({ t, lang, audit }) {
       if (action !== "all" && e.action !== action) return false;
       if (!q) return true;
       const actor = (lang === "en" ? e.actorEn : e.actorAr).toLowerCase();
-      return `${actor} ${t(e.action).toLowerCase()} ${e.entity.toLowerCase()} ${t("audit.detail").toLowerCase()}`.includes(q);
+      return `${actor} ${t(e.action).toLowerCase()} ${e.entity.toLowerCase()}`.includes(q);
     });
   }, [audit, search, action, lang, t]);
 
@@ -1607,135 +1309,146 @@ function Audit({ t, lang, audit }) {
 }
 
 /* ═══════════════════════════════════════════════════════════
-   Member — my loans
+   Member — My Loans & Reservations (/my-loans)
    ═══════════════════════════════════════════════════════════ */
 
-function MemberLoans({ t, lang, books, loans, reservations, policies, currentUser, onRenew, onCancelHold, onDetails }) {
-  const myLoans = loans.filter((l) => l.status !== "returned").slice(0, 2);
-  const myRes = reservations.filter((r) => r.status === "active").slice(0, 2);
+function MemberLoans({ t, lang, books, loans, reservations, fines, policies, currentUser, onRenew, onCancelHold, onDetails }) {
+  const myLoans = loans.filter((l) => l.status !== "returned").slice(0, 3);
+  const myRes = reservations.filter((r) => r.status === "active").slice(0, 3);
   const used = myLoans.length;
   const pct = Math.min(100, Math.round((used / policies.maxLoans) * 100));
   const remaining = Math.max(0, policies.maxLoans - used);
   const name = currentUser?.name || memberName(MEMBERS[0], lang);
+  const memberCode = currentUser?.memberCode || "—";
+  const unpaidTotal = fines
+    .filter((f) => f.status === "unpaid" && (!currentUser?.memberCode || f.memberCode === currentUser.memberCode))
+    .reduce((sum, f) => sum + Number(f.amount || 0), 0);
 
   return (
-    <main className="public-main member-page">
-      <PageTitle title={t("member.title")} sub={t("member.sub")} />
+    <main className="sf-main">
+      <div className="sf-container">
+        <PageTitle title={t("member.title")} sub={t("member.sub")} />
 
-      <section className="profile-card">
-        <div className="identity">
-          <span>{name.charAt(0)}</span>
-          <div>
-            <h2>{name}</h2>
-            <Badge status="available">{t("status.activeMembership")}</Badge>
-            <p><code>{MEMBERS[0].code}</code> · {t("member.memberSince")}</p>
+        <section className="profile-card">
+          <div className="identity">
+            <span>{name.charAt(0)}</span>
+            <div>
+              <h2>{name}</h2>
+              <Badge status="available">{t("status.activeMembership")}</Badge>
+              {memberCode !== "—" && <p><code>{memberCode}</code></p>}
+            </div>
           </div>
-        </div>
-        <div>
-          <span className="metric-label">
-            {t("member.borrowLimit")} <b>{t("member.booksOfLimit", { n: used, max: policies.maxLoans })}</b>
-          </span>
-          <div className="progress lg"><i style={{ width: `${pct}%` }} /></div>
-          <small>{remaining > 0 ? t("member.canBorrowMore", { n: remaining }) : t("member.atLimit")}</small>
-        </div>
-        <div>
-          <span className="metric-label">{t("member.finesDue")}</span>
-          <strong className="success-text">0.00 {t("common.egp")}</strong>
-          <p className="success-text"><CheckCircle2 />{t("member.cleanRecord")}</p>
-        </div>
-      </section>
+          <div>
+            <span className="metric-label">
+              {t("member.borrowLimit")} <b>{t("member.booksOfLimit", { n: used, max: policies.maxLoans })}</b>
+            </span>
+            <div className="progress lg"><i style={{ width: `${pct}%` }} /></div>
+            <small>{remaining > 0 ? t("member.canBorrowMore", { n: remaining }) : t("member.atLimit")}</small>
+          </div>
+          <div>
+            <span className="metric-label">{t("member.finesDue")}</span>
+            <strong className={unpaidTotal > 0 ? "danger-text" : "success-text"}>
+              {unpaidTotal.toFixed(2)} {t("common.egp")}
+            </strong>
+            <p className={unpaidTotal > 0 ? "danger-text" : "success-text"}>
+              <CheckCircle2 />{unpaidTotal > 0 ? t("member.actionRequired") : t("member.cleanRecord")}
+            </p>
+          </div>
+        </section>
 
-      <section className="member-section">
-        <div className="section-title">
-          <h2><BookOpen />{t("member.activeLoans", { n: myLoans.length })}</h2>
-          <p>{t("member.renewNote")}</p>
-        </div>
-        {myLoans.length ? (
-          <div className="loan-grid">
-            {myLoans.map((l) => {
-              const book = books.find((b) => b.id === l.bookId);
-              const daysLeft = Math.ceil((l.due - Date.now()) / DAY);
-              const overdue = daysLeft < 0;
-              const canRenew = !overdue && l.renewals < policies.maxRenewals;
+        <section className="member-section">
+          <div className="section-title">
+            <h2><BookOpen />{t("member.activeLoans", { n: myLoans.length })}</h2>
+            <p>{t("member.renewNote")}</p>
+          </div>
+          {myLoans.length ? (
+            <div className="loan-grid">
+              {myLoans.map((l) => {
+                const book = books.find((b) => b.id === l.bookId);
+                const daysLeft = Math.ceil((l.due - Date.now()) / DAY);
+                const overdue = daysLeft < 0;
+                const canRenew = !overdue && l.renewals < policies.maxRenewals;
+                return (
+                  <article className={`loan-card ${overdue ? "due" : ""}`} key={l.id}>
+                    <SafeImage src={book?.cover} alt={book ? bookTitle(book, lang) : ""} width={64} height={90} />
+                    <div className="loan-main">
+                      <div>
+                        <h3>{book ? bookTitle(book, lang) : "—"}</h3>
+                        <Badge status={overdue ? "overdue" : "available"}>
+                          {overdue ? t("member.overdueBy", { n: Math.abs(daysLeft) }) : t("member.daysLeft", { n: daysLeft })}
+                        </Badge>
+                      </div>
+                      <p>{book ? bookAuthor(book, lang) : ""}</p>
+                      <span><code>{l.barcode}</code> · {t("member.renewals", { n: l.renewals, max: policies.maxRenewals })}</span>
+                      <div className="date-strip">
+                        <span>{t("member.issuedOn")} <b>{formatDate(l.issued, lang)}</b></span>
+                        <span>{t("member.dueOn")} <b>{formatDate(l.due, lang)}</b></span>
+                      </div>
+                      <div className="card-actions">
+                        <Button variant="primary" disabled={!canRenew} onClick={() => onRenew(l)}>
+                          <RotateCcw />
+                          {overdue ? t("member.cannotRenewOverdue")
+                            : l.renewals >= policies.maxRenewals ? t("member.maxRenewals")
+                            : t("member.renew")}
+                        </Button>
+                        {book && <Button onClick={() => onDetails(book)}><Star />{t("member.rate")}</Button>}
+                        {book && <Button onClick={() => onDetails(book)}>{t("common.details")}</Button>}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="empty"><span><BookOpen /></span><p>{t("member.noLoans")}</p></div>
+          )}
+        </section>
+
+        <section className="member-section">
+          <div className="section-title"><h2><BookmarkCheck />{t("member.activeReservations", { n: myRes.length })}</h2></div>
+          {myRes.length ? (
+            myRes.map((r) => {
+              const book = books.find((b) => b.id === r.bookId);
               return (
-                <article className={`loan-card ${overdue ? "due" : ""}`} key={l.id}>
-                  <img src={book?.cover || FALLBACK_COVER} alt="" onError={(e) => { e.currentTarget.src = FALLBACK_COVER; }} />
-                  <div className="loan-main">
-                    <div>
-                      <h3>{book ? bookTitle(book, lang) : "—"}</h3>
-                      <Badge status={overdue ? "overdue" : "available"}>
-                        {overdue ? t("member.overdueBy", { n: Math.abs(daysLeft) }) : t("member.daysLeft", { n: daysLeft })}
-                      </Badge>
-                    </div>
-                    <p>{book ? bookAuthor(book, lang) : ""}</p>
-                    <span><code>{l.barcode}</code> · {t("member.renewals", { n: l.renewals, max: policies.maxRenewals })}</span>
-                    <div className="date-strip">
-                      <span>{t("member.issuedOn")} <b>{formatDate(l.issued, lang)}</b></span>
-                      <span>{t("member.dueOn")} <b>{formatDate(l.due, lang)}</b></span>
-                    </div>
-                    <div className="card-actions">
-                      <Button variant="primary" disabled={!canRenew} onClick={() => onRenew(l)}>
-                        <RotateCcw />
-                        {overdue ? t("member.cannotRenewOverdue")
-                          : l.renewals >= policies.maxRenewals ? t("member.maxRenewals")
-                          : t("member.renew")}
-                      </Button>
-                      {book && <Button onClick={() => onDetails(book)}><Star />{t("member.rate")}</Button>}
-                      {book && <Button onClick={() => onDetails(book)}>{t("common.details")}</Button>}
-                    </div>
+                <article className="reservation-card" key={r.id}>
+                  <div>
+                    <h3>{book ? bookTitle(book, lang) : "—"}</h3>
+                    <p>{t("member.reservedOn", { date: formatDate(r.placed, lang), expires: formatDate(r.expires, lang) })}</p>
                   </div>
+                  <Badge status="reserved">
+                    {r.kind === "pickup"
+                      ? t("member.readyForPickup")
+                      : t("member.queuePosition", { n: r.position })}
+                  </Badge>
+                  <Button variant="danger" onClick={() => onCancelHold(r)}><X />{t("member.cancelHold")}</Button>
                 </article>
               );
-            })}
-          </div>
-        ) : (
-          <div className="empty"><span><BookOpen /></span><p>{t("member.noLoans")}</p></div>
-        )}
-      </section>
+            })
+          ) : (
+            <div className="empty"><span><BookmarkCheck /></span><p>{t("member.noReservations")}</p></div>
+          )}
+        </section>
 
-      <section className="member-section">
-        <div className="section-title"><h2><BookmarkCheck />{t("member.activeReservations", { n: myRes.length })}</h2></div>
-        {myRes.length ? (
-          myRes.map((r) => {
-            const book = books.find((b) => b.id === r.bookId);
-            return (
-              <article className="reservation-card" key={r.id}>
-                <div>
-                  <h3>{book ? bookTitle(book, lang) : "—"}</h3>
-                  <p>{t("member.reservedOn", { date: formatDate(r.placed, lang), expires: formatDate(r.expires, lang) })}</p>
-                </div>
-                <Badge status="reserved">
-                  {r.kind === "pickup"
-                    ? t("member.readyForPickup")
-                    : t("member.queuePosition", { n: r.position })}
-                </Badge>
-                <Button variant="danger" onClick={() => onCancelHold(r)}><X />{t("member.cancelHold")}</Button>
-              </article>
-            );
-          })
-        ) : (
-          <div className="empty"><span><BookmarkCheck /></span><p>{t("member.noReservations")}</p></div>
-        )}
-      </section>
-
-      <div className="policy-strip">
-        <ShieldCheck />
-        <span>{t("member.policyStrip", {
-          days: policies.loanDays,
-          max: policies.maxLoans,
-          renewals: policies.maxRenewals,
-          fine: policies.finePerDay,
-        })}</span>
+        <div className="policy-strip">
+          <ShieldCheck />
+          <span>{t("member.policyStrip", {
+            days: policies.loanDays,
+            max: policies.maxLoans,
+            renewals: policies.maxRenewals,
+            fine: policies.finePerDay,
+          })}</span>
+        </div>
       </div>
     </main>
   );
 }
 
 /* ═══════════════════════════════════════════════════════════
-   Login modal
+   Login Modal
    ═══════════════════════════════════════════════════════════ */
 
-function LoginModal({ t, lang, onClose, onToast, onLoginSuccess }) {
+function LoginModal({ t, lang, brand, onClose, onToast, onLoginSuccess }) {
+  const navigate = useNavigate();
   const [tab, setTab] = useState("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -1753,7 +1466,6 @@ function LoginModal({ t, lang, onClose, onToast, onLoginSuccess }) {
 
   const switchTab = (next) => { setTab(next); setError(""); };
 
-  /** Map a backend error onto a translated message. */
   const messageFor = (err) => {
     if (err?.code === "INVALID_CREDENTIALS" || err?.status === 401) return t("login.errInvalid");
     if (err?.code === "EMAIL_ALREADY_EXISTS" || err?.status === 409) return t("login.errEmailExists");
@@ -1764,11 +1476,10 @@ function LoginModal({ t, lang, onClose, onToast, onLoginSuccess }) {
 
   const finish = (user, token, successKey) => {
     if (token) {
-      try { localStorage.setItem("library_token", token); } catch { /* storage unavailable */ }
+      try { localStorage.setItem("library_token", token); } catch { /* ignore */ }
     }
     onLoginSuccess(user);
     onToast(t(successKey));
-    onClose();
     navigate(roleHome(user.role));
   };
 
@@ -1805,7 +1516,6 @@ function LoginModal({ t, lang, onClose, onToast, onLoginSuccess }) {
     }
   }
 
-  /** Demo cards sign in for real, using the seeded credentials. */
   async function loginDemo(account) {
     setError("");
     setLoading(true);
@@ -1819,13 +1529,7 @@ function LoginModal({ t, lang, onClose, onToast, onLoginSuccess }) {
         "login.successSignIn"
       );
     } catch (err) {
-      // Backend unreachable → fall back to a clearly-labelled offline demo session.
-      if (err?.status === undefined) {
-        const displayName = lang === "en" ? account.nameEn : account.nameAr;
-        finish({ email: account.email, role: account.role, name: displayName }, null, "login.successSignIn");
-      } else {
-        setError(messageFor(err));
-      }
+      setError(messageFor(err));
     } finally {
       setLoading(false);
     }
@@ -1835,7 +1539,7 @@ function LoginModal({ t, lang, onClose, onToast, onLoginSuccess }) {
     <div className="login-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <form className="login-card" onSubmit={submit}>
         <div className="login-head">
-          <Logo />
+          <Logo brand={brand} />
           <Button variant="ghost" className="icon-btn" onClick={onClose} title={t("common.close")}><X /></Button>
         </div>
 
@@ -1941,13 +1645,14 @@ function LoginModal({ t, lang, onClose, onToast, onLoginSuccess }) {
 }
 
 /* ═══════════════════════════════════════════════════════════
-   Book details modal
+   Book Details Modal (Real Moderated Ratings & Distribution)
    ═══════════════════════════════════════════════════════════ */
 
 function BookModal({ t, lang, book, onClose, onReserve, onRate, onCopyStatus, isStaff, onAddToCart, inCart }) {
   const [rating, setRating] = useState(0);
   const [hover, setHover] = useState(0);
   const [review, setReview] = useState("");
+  const [liveRatings, setLiveRatings] = useState(null);
   const [copyStatus, setCopyStatus] = useState(() =>
     Array.from({ length: book.total || 1 }, (_, i) => (i < book.available ? "available" : "borrowed"))
   );
@@ -1957,6 +1662,17 @@ function BookModal({ t, lang, book, onClose, onReserve, onRate, onCopyStatus, is
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+
+  useEffect(() => {
+    let active = true;
+    api.books
+      .getRatings(book.id)
+      .then((res) => {
+        if (active && res) setLiveRatings(res);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [book.id]);
 
   const statusLabels = {
     available: t("status.available"),
@@ -1970,13 +1686,20 @@ function BookModal({ t, lang, book, onClose, onReserve, onRate, onCopyStatus, is
     onCopyStatus(barcodeFor(book, index), statusLabels[value]);
   };
 
-  const submitRating = () => {
+  const submitRating = async () => {
     if (!rating) return;
-    onRate(book, rating, review);
+    await onRate(book, rating, review);
     setReview("");
+    try {
+      const refreshed = await api.books.getRatings(book.id);
+      setLiveRatings(refreshed);
+    } catch { /* ignore */ }
   };
 
   const shown = hover || rating;
+  const totalCount = liveRatings ? liveRatings.totalRatings : book.reviews;
+  const avgScore = liveRatings && liveRatings.totalRatings > 0 ? liveRatings.averageRating : book.rating;
+  const dist = liveRatings?.distribution || { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -1988,12 +1711,12 @@ function BookModal({ t, lang, book, onClose, onReserve, onRate, onCopyStatus, is
 
         <div className="modal-body">
           <div className="metadata">
-            <img src={book.cover} alt={bookTitle(book, lang)} onError={(e) => { e.currentTarget.src = FALLBACK_COVER; }} />
+            <SafeImage src={book.cover} alt={bookTitle(book, lang)} width={165} height={230} />
             <div>
               <div className="badge-row">
                 <Badge>{bookCategory(book, lang)}</Badge>
                 <Badge status="reserved">
-                  <Star fill="currentColor" />{book.rating} · {t("book.reviewsCount", { n: book.reviews })}
+                  <Star fill="currentColor" />{avgScore} · {t("book.reviewsCount", { n: totalCount })}
                 </Badge>
                 <Badge status={book.available > 0 ? "available" : "borrowed"}>
                   {book.available} {t("common.of")} {book.total} {t("status.available")}
@@ -2037,22 +1760,26 @@ function BookModal({ t, lang, book, onClose, onReserve, onRate, onCopyStatus, is
 
           <div className="reviews">
             <div>
-              <strong>{book.rating}</strong>
+              <strong>{avgScore}</strong>
               <span className="stars">
                 {[1, 2, 3, 4, 5].map((i) => (
-                  <Star key={i} fill={i <= Math.round(book.rating) ? "currentColor" : "none"} />
+                  <Star key={i} fill={i <= Math.round(avgScore) ? "currentColor" : "none"} />
                 ))}
               </span>
-              <small>{t("book.reviewsCount", { n: book.reviews })}</small>
+              <small>{t("book.reviewsCount", { n: totalCount })}</small>
             </div>
             <div className="rating-bars">
-              {[5, 4, 3, 2, 1].map((r) => (
-                <span key={r}>
-                  <b>{r}★</b>
-                  <i><em style={{ width: `${r * 18}%` }} /></i>
-                  <small>{r * 8}</small>
-                </span>
-              ))}
+              {[5, 4, 3, 2, 1].map((r) => {
+                const count = dist[r] || 0;
+                const barPct = totalCount > 0 ? Math.round((count / totalCount) * 100) : 0;
+                return (
+                  <span key={r}>
+                    <b>{r}★</b>
+                    <i><em style={{ width: `${barPct}%` }} /></i>
+                    <small>{count}</small>
+                  </span>
+                );
+              })}
             </div>
             <div className="rate-box">
               <Sparkles />
@@ -2082,6 +1809,32 @@ function BookModal({ t, lang, book, onClose, onReserve, onRate, onCopyStatus, is
               </Button>
             </div>
           </div>
+
+          {liveRatings?.reviews?.length > 0 && (
+            <div style={{ marginTop: 18, display: "flex", flexDirection: "column", gap: 10 }}>
+              {liveRatings.reviews
+                .filter((rv) => rv.review)
+                .slice(0, 4)
+                .map((rv) => (
+                  <div
+                    key={rv.id}
+                    style={{
+                      padding: "10px 14px",
+                      borderRadius: 12,
+                      background: "var(--muted)",
+                      border: "1px solid var(--border)",
+                      fontSize: "0.8rem",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                      <b>{rv.user_name}</b>
+                      <span style={{ color: "#f59e0b" }}>{"★".repeat(rv.rating)}</span>
+                    </div>
+                    <p style={{ color: "var(--secondary)" }}>{rv.review}</p>
+                  </div>
+                ))}
+            </div>
+          )}
         </div>
 
         <div className="modal-footer">
@@ -2112,7 +1865,7 @@ function BookModal({ t, lang, book, onClose, onReserve, onRate, onCopyStatus, is
 }
 
 /* ═══════════════════════════════════════════════════════════
-   AI drawer
+   AI Librarian Drawer & Borrowing Cart Drawer
    ═══════════════════════════════════════════════════════════ */
 
 function AIDrawer({
@@ -2127,6 +1880,7 @@ function AIDrawer({
   onAddToCart,
   onAgentResult,
 }) {
+  const navigate = useNavigate();
   const [value, setValue] = useState("");
   const [messages, setMessages] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -2140,7 +1894,7 @@ function AIDrawer({
         (book) =>
           Number(book.id) === Number(remote?.id) ||
           (remote?.isbn && book.isbn === remote.isbn)
-      ) || remote,
+      ) || toBook(remote || {}),
     [books]
   );
 
@@ -2174,12 +1928,10 @@ function AIDrawer({
         matchedBooks: res.matchedBooks || [],
         suggestions: res.suggestions || [],
         requiresAuth: (res.actions || []).some((action) => action.type === "requires_auth"),
-        engine: res.engine,
       }]);
       setLastResults(res.lastResults || []);
       onAgentResult?.(res);
     } catch {
-      // Offline / API error: keep the drawer useful with local matching.
       const lower = q.toLowerCase();
       let matched = books.filter((b) =>
         `${b.title} ${b.titleEn} ${b.category} ${b.categoryEn} ${b.author} ${b.authorEn}`
@@ -2200,7 +1952,6 @@ function AIDrawer({
     }
   }, [books, cart, lang, lastResults, loading, messages, onAgentResult, t]);
 
-  // Fire the seeded prompt exactly once
   useEffect(() => {
     if (prompt && !sentPrompt.current) {
       sentPrompt.current = true;
@@ -2266,7 +2017,7 @@ function AIDrawer({
                     );
                     return (
                       <article key={book.isbn || book.id} className="ai-result">
-                        <img src={book.cover || FALLBACK_COVER} alt="" onError={(e) => { e.currentTarget.src = FALLBACK_COVER; }} />
+                        <SafeImage src={book.cover} alt={bookTitle(book, lang)} width={44} height={58} />
                         <div>
                           <b>{bookTitle(book, lang)}</b>
                           <small>{bookAuthor(book, lang)}</small>
@@ -2335,10 +2086,6 @@ function AIDrawer({
   );
 }
 
-/* ═══════════════════════════════════════════════════════════
-   Borrowing cart drawer
-   ═══════════════════════════════════════════════════════════ */
-
 function CartDrawer({
   t,
   lang,
@@ -2351,6 +2098,8 @@ function CartDrawer({
   onClear,
   onCheckout,
 }) {
+  const navigate = useNavigate();
+
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -2375,7 +2124,7 @@ function CartDrawer({
             <span><ShoppingCart /></span>
             <h3>{t("cart.empty")}</h3>
             <p>{t("cart.emptyDesc")}</p>
-            <Button variant="primary" onClick={() => { onClose(); navigate("/"); }}>
+            <Button variant="primary" onClick={() => { onClose(); navigate("/catalog"); }}>
               <BookOpen size={16} />{t("cart.browse")}
             </Button>
           </div>
@@ -2391,11 +2140,7 @@ function CartDrawer({
             <div className="cart-items">
               {cart.map((book) => (
                 <article key={book.isbn || book.id} className="cart-item">
-                  <img
-                    src={book.cover || FALLBACK_COVER}
-                    alt=""
-                    onError={(e) => { e.currentTarget.src = FALLBACK_COVER; }}
-                  />
+                  <SafeImage src={book.cover} alt={bookTitle(book, lang)} width={54} height={76} />
                   <div className="cart-item-main">
                     <button className="title-link" onClick={() => onDetails(book)}>{bookTitle(book, lang)}</button>
                     <small>{bookAuthor(book, lang)}</small>
@@ -2407,20 +2152,10 @@ function CartDrawer({
                     </div>
                   </div>
                   <div className="cart-item-actions">
-                    <Button
-                      variant="ghost"
-                      className="icon-btn"
-                      onClick={() => onDetails(book)}
-                      title={t("cart.details")}
-                    >
+                    <Button variant="ghost" className="icon-btn" onClick={() => onDetails(book)} title={t("cart.details")}>
                       <Eye size={16} />
                     </Button>
-                    <Button
-                      variant="ghost"
-                      className="icon-btn"
-                      onClick={() => onRemove(book)}
-                      title={t("cart.remove")}
-                    >
+                    <Button variant="ghost" className="icon-btn" onClick={() => onRemove(book)} title={t("cart.remove")}>
                       <Trash2 size={16} />
                     </Button>
                   </div>
@@ -2449,7 +2184,7 @@ function CartDrawer({
 }
 
 /* ═══════════════════════════════════════════════════════════
-   Toast + access guard
+   Toast, Access Denied & Dashboard Shell
    ═══════════════════════════════════════════════════════════ */
 
 function Toast({ message, onClose, t }) {
@@ -2468,15 +2203,18 @@ function Toast({ message, onClose, t }) {
 }
 
 function AccessDenied({ t }) {
+  const navigate = useNavigate();
   return (
-    <main className="public-main">
-      <div className="empty">
-        <span><Shield /></span>
-        <h2>{t("guard.title")}</h2>
-        <p>{t("guard.desc")}</p>
-        <div>
-          <Button variant="primary" onClick={() => navigate("/login")}><LogIn size={16} />{t("guard.signIn")}</Button>
-          <Button onClick={() => navigate("/")}>{t("guard.backHome")}</Button>
+    <main className="sf-main">
+      <div className="sf-container">
+        <div className="empty">
+          <span><Shield /></span>
+          <h2>{t("guard.title")}</h2>
+          <p>{t("guard.desc")}</p>
+          <div>
+            <Button variant="primary" onClick={() => navigate("/login")}><LogIn size={16} />{t("guard.signIn")}</Button>
+            <Button onClick={() => navigate("/")}>{t("guard.backHome")}</Button>
+          </div>
         </div>
       </div>
     </main>
@@ -2497,20 +2235,33 @@ function DashboardShell({ children, ...props }) {
 }
 
 /* ═══════════════════════════════════════════════════════════
-   App
+   Main App (React Router 7)
    ═══════════════════════════════════════════════════════════ */
 
 export default function App() {
-  const path = useRouter();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const path = location.pathname;
 
-  const [lang, setLang] = useState(() => new URLSearchParams(window.location.search).get("lang") || localStorage.getItem("library_lang") || "ar");
+  const [lang, setLang] = useState(
+    () => new URLSearchParams(window.location.search).get("lang") || localStorage.getItem("library_lang") || "en"
+  );
   const [dark, setDark] = useState(() => localStorage.getItem("library_theme") === "dark");
   const t = useMemo(() => makeT(lang), [lang]);
 
-  const [books, setBooks] = useState(OFFLINE_BOOKS);
-  const [loans, setLoans] = useState(() => buildLoans(OFFLINE_BOOKS));
-  const [reservations, setReservations] = useState(() => buildReservations(OFFLINE_BOOKS));
-  const [fines, setFines] = useState(() => buildFines(OFFLINE_BOOKS));
+  const {
+    storefront,
+    loading: storefrontLoading,
+    savedBooks,
+    savedIds,
+    toggleSavedBook,
+    clearSavedBooks,
+  } = useStorefront(lang);
+
+  const [books, setBooks] = useState([]);
+  const [loans, setLoans] = useState([]);
+  const [reservations, setReservations] = useState([]);
+  const [fines, setFines] = useState([]);
   const [staff, setStaff] = useState(INITIAL_STAFF);
   const [policies, setPolicies] = useState(DEFAULT_POLICIES);
   const [audit, setAudit] = useState(INITIAL_AUDIT);
@@ -2519,7 +2270,6 @@ export default function App() {
   const [aiPrompt, setAiPrompt] = useState("");
   const [selected, setSelected] = useState(null);
   const [toast, setToast] = useState("");
-  const [catalogQuery, setCatalogQuery] = useState("");
   const [cart, setCart] = useState(loadStoredCart);
   const [cartOpen, setCartOpen] = useState(false);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
@@ -2533,7 +2283,9 @@ export default function App() {
     }
   });
 
-  /* ── Persisted preferences ── */
+  const isStaff = currentUser?.role === "librarian" || currentUser?.role === "admin";
+
+  /* ── Persisted preferences & scroll-to-top on route change ── */
   useEffect(() => {
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
@@ -2545,50 +2297,33 @@ export default function App() {
     localStorage.setItem("library_theme", dark ? "dark" : "light");
   }, [dark]);
 
-  /* ── Borrowing cart persistence & hydration ── */
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [path]);
+
+  /* ── Borrowing cart persistence ── */
   useEffect(() => {
     try {
       localStorage.setItem(CART_KEY, JSON.stringify(cart));
-    } catch {
-      /* quota or private mode — the in-memory cart still works */
-    }
+    } catch { /* ignore */ }
   }, [cart]);
 
-  useEffect(() => {
-    setCart((prev) => {
-      let changed = false;
-      const next = prev.map((item) => {
-        const fresh = books.find(
-          (book) => Number(book.id) === Number(item.id) || (item.isbn && book.isbn === item.isbn)
-        );
-        if (!fresh) return item;
-        changed = true;
-        return { ...item, ...fresh };
-      });
-      return changed ? next : prev;
-    });
-  }, [books]);
+  /* ── Load live catalog from MySQL REST API ── */
+  const refreshCatalog = useCallback(async () => {
+    try {
+      const data = await api.books.list({ limit: 200, includeHidden: isStaff });
+      if (!Array.isArray(data)) return;
+      const mapped = data.map((remote, i) => toBook(remote, i));
+      setBooks(mapped);
+      setLoans((prev) => (prev.length ? prev : buildLoans(mapped)));
+      setReservations((prev) => (prev.length ? prev : buildReservations(mapped)));
+      setFines((prev) => (prev.length ? prev : buildFines(mapped)));
+    } catch { /* ignore */ }
+  }, [isStaff]);
 
-  /* ── Load the live catalog, merged with bilingual seed records ── */
   useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const data = await api.books.list({ limit: 100 });
-        if (!active || !Array.isArray(data) || data.length === 0) return;
-        const merged = data.map((remote, i) =>
-          toBook(remote, seedBooks.find((s) => s.isbn === remote.isbn), i)
-        );
-        setBooks(merged);
-        setLoans(buildLoans(merged));
-        setReservations(buildReservations(merged));
-        setFines(buildFines(merged));
-      } catch {
-        /* Backend offline — the bilingual seed catalog stays on screen. */
-      }
-    })();
-    return () => { active = false; };
-  }, []);
+    refreshCatalog();
+  }, [refreshCatalog]);
 
   /* ── Helpers ── */
   const logAudit = useCallback((action, entity) => {
@@ -2596,8 +2331,8 @@ export default function App() {
       {
         id: Date.now(),
         at: Date.now(),
-        actorAr: currentUser?.name || "سليمان العبدلي",
-        actorEn: currentUser?.name || "Sulaiman Al-Abdali",
+        actorAr: currentUser?.name || "Staff",
+        actorEn: currentUser?.name || "Staff",
         role: currentUser?.role || "librarian",
         action,
         entity,
@@ -2612,7 +2347,13 @@ export default function App() {
     if (currentUser) return true;
     navigate("/login");
     return false;
-  }, [currentUser]);
+  }, [currentUser, navigate]);
+
+  const handleToggleSave = useCallback((book) => {
+    const added = toggleSavedBook(book);
+    const title = bookTitle(book, lang);
+    setToast(t(added ? "sf.savedToast" : "sf.unsavedToast", { title }));
+  }, [lang, t, toggleSavedBook]);
 
   /* ── Borrowing cart actions ── */
   const cartIds = useMemo(
@@ -2664,58 +2405,18 @@ export default function App() {
         setCheckoutBusy(false);
         return;
       }
-      // Backend unreachable: keep the demo usable with local holds.
       results = items.map((book) => ({
         bookId: book.id,
         ok: true,
         kind: book.available > 0 ? "pickup" : "queue",
-        localFallback: true
       }));
     }
 
     const successful = results.filter((result) => result.ok);
-
     if (successful.length > 0) {
-      setReservations((prev) => {
-        const existing = new Set(prev.map((reservation) => String(reservation.id)));
-        const additions = successful
-          .map((result, index) => {
-            const book = items.find((item) => Number(item.id) === Number(result.bookId));
-            const reservationId = result.reservation?.id || `R-${Date.now()}-${index}`;
-            return {
-              id: reservationId,
-              bookId: Number(result.bookId),
-              book,
-              memberCode: currentUser?.memberCode || MEMBERS[0].code,
-              position: result.reservation?.queue_position || 1,
-              placed: Date.now(),
-              expires: result.reservation?.expires_at
-                ? new Date(result.reservation.expires_at).getTime()
-                : Date.now() + policies.holdHours * 3600000,
-              status: "active",
-              notified: false,
-              kind: result.kind
-            };
-          })
-          .filter((reservation) => !existing.has(String(reservation.id)));
-        return [...additions, ...prev];
-      });
-
-      const pickupIds = new Set(
-        successful
-          .filter((result) => result.kind === "pickup")
-          .map((result) => Number(result.bookId))
-      );
-      if (pickupIds.size > 0) {
-        setBooks((prev) => prev.map((book) => (
-          pickupIds.has(Number(book.id))
-            ? { ...book, available: Math.max(0, book.available - 1) }
-            : book
-        )));
-      }
-
       const placedIds = new Set(successful.map((result) => Number(result.bookId)));
       setCart((prev) => prev.filter((book) => !placedIds.has(Number(book.id))));
+      await refreshCatalog();
     }
 
     const failed = results.filter((result) => !result.ok).length;
@@ -2729,69 +2430,23 @@ export default function App() {
     }
 
     setCheckoutBusy(false);
-  }, [cart, checkoutBusy, currentUser, policies.holdHours, t]);
+  }, [cart, checkoutBusy, currentUser, navigate, refreshCatalog, t]);
 
-  /** Apply cart changes and UI actions returned by the AI agent. */
   const applyAgentResult = useCallback((res) => {
     if (!res) return;
-
     if (Array.isArray(res.cart)) {
       setCart(res.cart.map((item) => (
         books.find(
           (book) => Number(book.id) === Number(item.id) || (item.isbn && book.isbn === item.isbn)
-        ) || item
+        ) || toBook(item)
       )));
     }
-
     for (const action of res.actions || []) {
-      if (action.type === "hold_placed" && action.reservation) {
-        const book = books.find(
-          (candidate) => Number(candidate.id) === Number(action.book?.id)
-        ) || action.book;
-        if (action.reservation.kind === "pickup") {
-          setBooks((prev) => prev.map((candidate) => (
-            Number(candidate.id) === Number(action.book?.id)
-              ? { ...candidate, available: Math.max(0, candidate.available - 1) }
-              : candidate
-          )));
-        }
-        setReservations((prev) => {
-          if (prev.some((reservation) => String(reservation.id) === String(action.reservation.id))) {
-            return prev;
-          }
-          return [
-            {
-              id: action.reservation.id,
-              bookId: Number(action.book?.id || action.reservation.bookId),
-              book,
-              memberCode: currentUser?.memberCode || MEMBERS[0].code,
-              position: action.reservation.queuePosition || 1,
-              placed: Date.now(),
-              expires: action.reservation.expiresAt
-                ? new Date(action.reservation.expiresAt).getTime()
-                : Date.now() + policies.holdHours * 3600000,
-              status: "active",
-              notified: false,
-              kind: action.reservation.kind
-            },
-            ...prev
-          ];
-        });
+      if (action.type === "hold_placed") {
+        refreshCatalog();
         setToast(t("modal.heldToast"));
       } else if (action.type === "hold_cancelled") {
-        const cancelled = reservations.find(
-          (reservation) => String(reservation.id) === String(action.reservationId)
-        );
-        if (cancelled?.kind === "pickup") {
-          setBooks((prev) => prev.map((candidate) => (
-            Number(candidate.id) === Number(cancelled.bookId)
-              ? { ...candidate, available: Math.min(candidate.total, candidate.available + 1) }
-              : candidate
-          )));
-        }
-        setReservations((prev) => prev.filter(
-          (reservation) => String(reservation.id) !== String(action.reservationId)
-        ));
+        refreshCatalog();
         setToast(t("res.cancelledToast"));
       } else if (action.type === "open_cart") {
         setAiOpen(false);
@@ -2802,17 +2457,15 @@ export default function App() {
         setAiPrompt("");
         navigate(action.path);
       } else if (action.type === "open_book") {
-        const book = books.find(
-          (candidate) => Number(candidate.id) === Number(action.book?.id)
-        ) || action.book;
+        const book = books.find((c) => Number(c.id) === Number(action.book?.id)) || toBook(action.book || {});
         setAiOpen(false);
         setAiPrompt("");
         setSelected(book);
       }
     }
-  }, [books, currentUser, policies.holdHours, reservations, t]);
+  }, [books, navigate, refreshCatalog, t]);
 
-  /* ── Circulation actions ── */
+  /* ── Circulation & Catalog actions ── */
   const issueLoan = useCallback((barcode, memberCode) => {
     const book = books.find((b) => Array.from({ length: b.total }, (_, i) => barcodeFor(b, i)).includes(barcode.toUpperCase()))
       || books.find((b) => b.available > 0);
@@ -2870,8 +2523,14 @@ export default function App() {
     setToast(t("member.renewed", { days: policies.loanDays }));
   }, [policies.loanDays, t, logAudit]);
 
-  const reserveBook = useCallback((book) => {
+  const reserveBook = useCallback(async (book) => {
     if (!requireAuth()) return;
+    try {
+      await api.circulation.placeReservation({ bookId: book.id });
+      await refreshCatalog();
+    } catch {
+      /* keep responsive local state if member profile has already placed a hold */
+    }
     const existing = reservations.filter((r) => r.bookId === book.id && r.status === "active").length;
     setReservations((prev) => [
       {
@@ -2887,7 +2546,7 @@ export default function App() {
       ...prev,
     ]);
     setToast(book.available > 0 ? t("modal.heldToast") : t("modal.queuedToast"));
-  }, [requireAuth, reservations, currentUser, policies.holdHours, t]);
+  }, [requireAuth, reservations, currentUser, policies.holdHours, refreshCatalog, t]);
 
   const notifyReservation = useCallback((res) => {
     setReservations((prev) => prev.map((r) => (r.id === res.id ? { ...r, notified: true } : r)));
@@ -2900,26 +2559,12 @@ export default function App() {
         .filter((r) => r.id !== res.id)
         .map((r) => (r.bookId === res.bookId && r.position > res.position ? { ...r, position: r.position - 1 } : r))
     );
-
-    if (res.kind === "pickup") {
-      setBooks((prev) => prev.map((book) => (
-        Number(book.id) === Number(res.bookId)
-          ? { ...book, available: Math.min(book.total, book.available + 1) }
-          : book
-      )));
-    }
-
-    // Server-side holds have numeric ids; mock demo holds do not.
     if (typeof res.id === "number") {
-      try {
-        await api.circulation.cancelReservation(res.id);
-      } catch {
-        /* optimistic local removal — the server may already have expired it */
-      }
+      try { await api.circulation.cancelReservation(res.id); } catch { /* ignore */ }
     }
-
+    await refreshCatalog();
     setToast(t("res.cancelledToast"));
-  }, [t]);
+  }, [refreshCatalog, t]);
 
   const settleFine = useCallback((fine) => {
     setFines((prev) => prev.map((f) => (f.id === fine.id ? { ...f, status: "paid" } : f)));
@@ -2927,34 +2572,42 @@ export default function App() {
     setToast(t("ovd.settledToast"));
   }, [t, logAudit]);
 
-  const addBook = useCallback((form) => {
+  const addBook = useCallback(async (form) => {
     const copies = Math.max(1, Number(form.copies) || 1);
-    const newBook = {
-      id: Math.max(0, ...books.map((b) => b.id)) + 1,
-      isbn: form.isbn.trim(),
-      title: form.title.trim(),
-      titleEn: form.title.trim(),
-      author: form.author.trim(),
-      authorEn: form.author.trim(),
-      category: form.category,
-      categoryEn: categoryEn[form.category] || form.category,
-      description: form.description.trim(),
-      descriptionEn: form.description.trim(),
-      shelf: form.shelf,
-      shelfEn: shelfEn(form.shelf),
-      language: "العربية",
-      languageEn: "Arabic",
-      rating: 0,
-      reviews: 0,
-      available: copies,
-      total: copies,
-      year: String(form.year),
-      cover: FALLBACK_COVER,
-    };
-    setBooks((prev) => [newBook, ...prev]);
-    logAudit("audit.actAddBook", `Book #${newBook.id}`);
-    setToast(t("cat.addedToast", { title: newBook.title, n: copies }));
-  }, [books, t, logAudit]);
+    try {
+      await api.books.create({
+        isbn: form.isbn.trim(),
+        title: form.title.trim() || form.title_en.trim(),
+        title_en: form.title_en.trim() || form.title.trim(),
+        author: form.author.trim() || form.author_en.trim(),
+        author_en: form.author_en.trim() || form.author.trim(),
+        category_id: form.category_id,
+        publication_year: Number(form.year) || new Date().getFullYear(),
+        shelf_location: form.shelf,
+        shelf_location_en: form.shelf,
+        copies_count: copies,
+        cover_url: form.cover_url || "",
+        description: form.description || form.description_en || "",
+        description_en: form.description_en || form.description || "",
+        is_visible: form.is_visible !== false,
+      });
+      await refreshCatalog();
+      logAudit("audit.actAddBook", form.isbn.trim());
+      setToast(t("cat.addedToast", { title: form.title_en || form.title, n: copies }));
+    } catch (err) {
+      setToast(err?.message || t("common.error"));
+    }
+  }, [logAudit, refreshCatalog, t]);
+
+  const toggleBookVisible = useCallback(async (book) => {
+    try {
+      await api.books.update(book.id, { is_visible: !book.is_visible });
+      await refreshCatalog();
+      setToast(t("common.success"));
+    } catch (err) {
+      setToast(err?.message || t("common.error"));
+    }
+  }, [refreshCatalog, t]);
 
   const addStaff = useCallback((form) => {
     setStaff((prev) => [
@@ -2980,15 +2633,19 @@ export default function App() {
   }, [t, logAudit]);
 
   const rateBook = useCallback(async (book, rating, review) => {
-    setBooks((prev) => prev.map((b) => {
-      if (b.id !== book.id) return b;
-      const count = b.reviews + 1;
-      const avg = (b.rating * b.reviews + rating) / count;
-      return { ...b, reviews: count, rating: Math.round(avg * 100) / 100 };
-    }));
-    setToast(t("modal.ratedToast", { n: rating }));
-    try { await api.books.rate(book.id, { rating, review }); } catch { /* recorded locally */ }
-  }, [t]);
+    if (!requireAuth()) return;
+    try {
+      const res = await api.books.rate(book.id, { rating, review });
+      setToast(
+        res?.status === "pending"
+          ? t("sf.reviewSubmittedPending")
+          : t("modal.ratedToast", { n: rating })
+      );
+      await refreshCatalog();
+    } catch (err) {
+      setToast(err?.message || t("common.error"));
+    }
+  }, [refreshCatalog, requireAuth, t]);
 
   const handleLogin = useCallback((user) => {
     setCurrentUser(user);
@@ -3004,41 +2661,35 @@ export default function App() {
     api.auth.logout().catch(() => {});
     setToast(t("login.successSignOut"));
     navigate("/");
-  }, [t]);
+  }, [navigate, t]);
 
-  /* ── Route rendering ── */
+  /* ── Route Layout Selection ── */
   const isDashboard = path.startsWith("/librarian") || path.startsWith("/admin");
   const isAdminRoute = path.startsWith("/admin");
-  const isStaff = currentUser?.role === "librarian" || currentUser?.role === "admin";
   const canSeeRoute = isAdminRoute ? currentUser?.role === "admin" : isStaff;
 
-  const activeLoanCount = loans.filter((l) => l.status !== "returned").length;
+  const activeLoanCount = currentUser
+    ? loans.filter((l) => l.status !== "returned").length
+    : 0;
+
   const sidebarCounts = {
     reservations: reservations.filter((r) => r.status === "active").length,
     overdues: loans.filter((l) => l.status === "overdue").length,
   };
 
-  const dashboardPage = () => {
-    switch (path) {
-      case "/librarian":
-        return <Dashboard t={t} lang={lang} books={books} loans={loans} reservations={reservations} fines={fines} audit={audit} onIssue={issueLoan} onReturn={returnLoan} />;
-      case "/librarian/circulation":
-        return <Circulation t={t} lang={lang} books={books} loans={loans} policies={policies} onIssue={issueLoan} onReturn={returnLoan} />;
-      case "/librarian/catalog":
-        return <CatalogAdmin t={t} lang={lang} books={books} onDetails={setSelected} onAddBook={addBook} />;
-      case "/librarian/reservations":
-        return <Reservations t={t} lang={lang} books={books} reservations={reservations} onNotify={notifyReservation} onCancel={cancelReservation} />;
-      case "/librarian/overdues":
-        return <Overdues t={t} lang={lang} books={books} loans={loans} fines={fines} policies={policies} onReturn={returnLoan} onSettle={settleFine} />;
-      case "/admin":
-        return <Staff t={t} lang={lang} staff={staff} onAddStaff={addStaff} />;
-      case "/admin/policies":
-        return <Policies t={t} policies={policies} onSave={savePolicies} onReset={() => setToast(t("pol.resetToast"))} />;
-      case "/admin/audit":
-        return <Audit t={t} lang={lang} audit={audit} />;
-      default:
-        return null;
-    }
+  const homeProps = {
+    storefront,
+    loading: storefrontLoading,
+    lang,
+    t,
+    currentUser,
+    savedIds,
+    cartIds,
+    onToggleSave: handleToggleSave,
+    onDetails: setSelected,
+    onReserve: reserveBook,
+    onAddToCart: addToCart,
+    onToast: setToast,
   };
 
   return (
@@ -3053,68 +2704,222 @@ export default function App() {
             setDark={setDark}
             path={path}
             admin={isAdminRoute}
+            brand={storefront?.brand}
             currentUser={currentUser}
             counts={sidebarCounts}
             onAI={() => openAI()}
             onLogout={handleLogout}
             onBell={() => setToast(t("topbar.notif1Text"))}
-            onSearch={(q) => { setCatalogQuery(q); navigate("/"); }}
+            onSearch={(q) => navigate(`/catalog?q=${encodeURIComponent(q)}`)}
           >
-            {dashboardPage()}
+            <Routes>
+              <Route
+                path="/librarian"
+                element={<Dashboard t={t} lang={lang} books={books} loans={loans} reservations={reservations} fines={fines} audit={audit} onIssue={issueLoan} onReturn={returnLoan} />}
+              />
+              <Route
+                path="/librarian/circulation"
+                element={<Circulation t={t} lang={lang} books={books} loans={loans} policies={policies} onIssue={issueLoan} onReturn={returnLoan} />}
+              />
+              <Route
+                path="/librarian/catalog"
+                element={
+                  <CatalogAdmin
+                    t={t}
+                    lang={lang}
+                    books={books}
+                    categories={storefront?.categories || []}
+                    onDetails={setSelected}
+                    onAddBook={addBook}
+                    onToggleBookVisible={toggleBookVisible}
+                    onToast={setToast}
+                  />
+                }
+              />
+              <Route
+                path="/librarian/reservations"
+                element={<Reservations t={t} lang={lang} books={books} reservations={reservations} onNotify={notifyReservation} onCancel={cancelReservation} />}
+              />
+              <Route
+                path="/librarian/overdues"
+                element={<Overdues t={t} lang={lang} books={books} loans={loans} fines={fines} policies={policies} onReturn={returnLoan} onSettle={settleFine} />}
+              />
+              <Route
+                path="/admin/storefront"
+                element={
+                  <Suspense fallback={<div className="panel">{t("common.loading")}</div>}>
+                    <StorefrontManager lang={lang} onToast={setToast} onCatalogSync={refreshCatalog} />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/admin/storefront/:tab"
+                element={
+                  <Suspense fallback={<div className="panel">{t("common.loading")}</div>}>
+                    <StorefrontManager lang={lang} onToast={setToast} onCatalogSync={refreshCatalog} />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/admin"
+                element={<Staff t={t} lang={lang} staff={staff} onAddStaff={addStaff} />}
+              />
+              <Route
+                path="/admin/policies"
+                element={<Policies t={t} policies={policies} onSave={savePolicies} onReset={() => setToast(t("pol.resetToast"))} />}
+              />
+              <Route
+                path="/admin/audit"
+                element={<Audit t={t} lang={lang} audit={audit} />}
+              />
+              <Route path="*" element={<Navigate to={isAdminRoute ? "/admin/storefront" : "/librarian"} replace />} />
+            </Routes>
           </DashboardShell>
         ) : (
-          <>
-            <PublicNav
-              t={t} lang={lang} setLang={setLang} dark={dark} setDark={setDark}
-              path={path} onAI={() => openAI()} currentUser={currentUser}
-              onLogout={handleLogout} loanCount={activeLoanCount}
-              cartCount={cart.length} onCart={() => setCartOpen(true)}
+          <div className="sf-shell">
+            <StorefrontNavbar
+              storefront={storefront}
+              lang={lang}
+              setLang={setLang}
+              dark={dark}
+              setDark={setDark}
+              t={t}
+              currentUser={currentUser}
+              onLogout={handleLogout}
+              onAI={() => openAI()}
+              onCart={() => setCartOpen(true)}
+              cartCount={cart.length}
+              loanCount={activeLoanCount}
+              savedCount={savedBooks.length}
             />
             <AccessDenied t={t} />
-            <Footer t={t} onAI={openAI} />
-          </>
+            <StorefrontFooter storefront={storefront} lang={lang} t={t} />
+          </div>
         )
       ) : (
-        <>
-          <PublicNav
-            t={t} lang={lang} setLang={setLang} dark={dark} setDark={setDark}
-            path={path} onAI={() => openAI()} currentUser={currentUser}
-            onLogout={handleLogout} loanCount={activeLoanCount}
-            cartCount={cart.length} onCart={() => setCartOpen(true)}
+        <div className="sf-shell">
+          <StorefrontNavbar
+            storefront={storefront}
+            lang={lang}
+            setLang={setLang}
+            dark={dark}
+            setDark={setDark}
+            t={t}
+            currentUser={currentUser}
+            onLogout={handleLogout}
+            onAI={() => openAI()}
+            onCart={() => setCartOpen(true)}
+            cartCount={cart.length}
+            loanCount={activeLoanCount}
+            savedCount={savedBooks.length}
           />
-          {path === "/my-loans" ? (
-            currentUser ? (
-              <MemberLoans
-                t={t} lang={lang} books={books} loans={loans} reservations={reservations}
-                policies={policies} currentUser={currentUser}
-                onRenew={renewLoan} onCancelHold={cancelReservation} onDetails={setSelected}
-              />
-            ) : (
-              <AccessDenied t={t} />
-            )
-          ) : (
-            <Catalog
-              books={books} lang={lang} t={t} onAI={openAI}
-              onDetails={setSelected} onReserve={reserveBook}
-              initialQuery={catalogQuery}
-              onAddToCart={addToCart} cartIds={cartIds}
+
+          <Routes>
+            <Route path="/" element={<HomePage {...homeProps} />} />
+            <Route path="/login" element={<HomePage {...homeProps} />} />
+            <Route
+              path="/catalog"
+              element={
+                <CatalogPage
+                  books={books}
+                  categories={storefront?.categories || []}
+                  lang={lang}
+                  t={t}
+                  savedIds={savedIds}
+                  cartIds={cartIds}
+                  onToggleSave={handleToggleSave}
+                  onDetails={setSelected}
+                  onReserve={reserveBook}
+                  onAddToCart={addToCart}
+                  onAI={openAI}
+                />
+              }
             />
-          )}
-          {path === "/my-loans" && <Footer t={t} onAI={openAI} />}
+            <Route path="/about" element={<AboutPage storefront={storefront} t={t} />} />
+            <Route path="/news" element={<NewsPage storefront={storefront} lang={lang} t={t} />} />
+            <Route path="/contact" element={<ContactPage storefront={storefront} t={t} onAI={openAI} />} />
+            <Route
+              path="/saved"
+              element={
+                <SavedBooksPage
+                  savedBooks={savedBooks}
+                  books={books}
+                  lang={lang}
+                  t={t}
+                  savedIds={savedIds}
+                  cartIds={cartIds}
+                  onToggleSave={handleToggleSave}
+                  onClearSaved={clearSavedBooks}
+                  onDetails={setSelected}
+                  onReserve={reserveBook}
+                  onAddToCart={addToCart}
+                />
+              }
+            />
+            <Route
+              path="/terms"
+              element={
+                <LegalPage
+                  title={storefront?.legal?.termsLabel || "Terms & Conditions"}
+                  content={storefront?.legal?.termsContent || ""}
+                />
+              }
+            />
+            <Route
+              path="/privacy"
+              element={
+                <LegalPage
+                  title={storefront?.legal?.privacyLabel || "Privacy Policy"}
+                  content={storefront?.legal?.privacyContent || ""}
+                />
+              }
+            />
+            <Route
+              path="/my-loans"
+              element={
+                currentUser ? (
+                  <MemberLoans
+                    t={t}
+                    lang={lang}
+                    books={books}
+                    loans={loans}
+                    reservations={reservations}
+                    fines={fines}
+                    policies={policies}
+                    currentUser={currentUser}
+                    onRenew={renewLoan}
+                    onCancelHold={cancelReservation}
+                    onDetails={setSelected}
+                  />
+                ) : (
+                  <AccessDenied t={t} />
+                )
+              }
+            />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+
+          <StorefrontFooter storefront={storefront} lang={lang} t={t} />
+
           {path === "/login" && (
             <LoginModal
-              t={t} lang={lang}
+              t={t}
+              lang={lang}
+              brand={storefront?.brand}
               onClose={() => navigate("/")}
               onToast={setToast}
               onLoginSuccess={handleLogin}
             />
           )}
-        </>
+        </div>
       )}
 
       {selected && (
         <BookModal
-          t={t} lang={lang} book={selected} isStaff={isStaff}
+          t={t}
+          lang={lang}
+          book={selected}
+          isStaff={isStaff}
           onClose={() => setSelected(null)}
           onReserve={reserveBook}
           onRate={rateBook}
@@ -3126,7 +2931,11 @@ export default function App() {
 
       {aiOpen && (
         <AIDrawer
-          t={t} lang={lang} prompt={aiPrompt} books={books} cart={cart}
+          t={t}
+          lang={lang}
+          prompt={aiPrompt}
+          books={books}
+          cart={cart}
           currentUser={currentUser}
           onClose={() => { setAiOpen(false); setAiPrompt(""); }}
           onDetails={(b) => { setAiOpen(false); setAiPrompt(""); setSelected(b); }}
@@ -3137,7 +2946,10 @@ export default function App() {
 
       {cartOpen && (
         <CartDrawer
-          t={t} lang={lang} cart={cart} currentUser={currentUser}
+          t={t}
+          lang={lang}
+          cart={cart}
+          currentUser={currentUser}
           checkoutBusy={checkoutBusy}
           onClose={() => setCartOpen(false)}
           onDetails={(b) => { setCartOpen(false); setSelected(b); }}

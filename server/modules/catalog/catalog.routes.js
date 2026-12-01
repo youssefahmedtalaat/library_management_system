@@ -1,24 +1,29 @@
 import { Router } from 'express';
 import * as catalogController from './catalog.controller.js';
+import * as storefrontController from '../storefront/storefront.controller.js';
 import { authenticateToken, optionalAuthenticate, requireRole } from '../../middlewares/auth.js';
+import { singleImageUpload } from '../../middlewares/upload.js';
 
 const router = Router();
 
-// As per PDF Page 5:
-// GET    /api/v1/books?q=&category=&page=
-// GET    /api/v1/books/:id
-// POST   /api/v1/books
-// PUT    /api/v1/books/:id
-// DELETE /api/v1/books/:id
-router.get('/', catalogController.getBooks);
-router.get('/categories', catalogController.getCategories);
+router.get('/', optionalAuthenticate, catalogController.getBooks);
+router.get('/categories', optionalAuthenticate, catalogController.getCategories);
 router.get('/authors', catalogController.getAuthors);
 
-// Ratings endpoints (specific routes before /:id generic handler if desired, or :id/ratings is distinct)
+// Staff/Admin cover upload helper
+router.post(
+  '/upload-cover',
+  authenticateToken,
+  requireRole('librarian', 'admin'),
+  singleImageUpload,
+  storefrontController.handleUpload
+);
+
+// Ratings endpoints
 router.get('/:id/ratings', optionalAuthenticate, catalogController.getRatings);
 router.post('/:id/ratings', authenticateToken, catalogController.submitRating);
 
-router.get('/:id', catalogController.getBook);
+router.get('/:id', optionalAuthenticate, catalogController.getBook);
 
 // Staff/Admin only routes for catalog modification
 router.post('/', authenticateToken, requireRole('librarian', 'admin'), catalogController.createBook);

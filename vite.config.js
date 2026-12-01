@@ -14,7 +14,6 @@ function autoBackendPlugin() {
   return {
     name: 'auto-backend-server',
     configureServer(_server) {
-      // Probe port 5001 to see if backend is already listening
       const socket = net.createConnection({ port: 5001, host: '127.0.0.1' });
       socket.setTimeout(400);
 
@@ -82,6 +81,10 @@ export default defineConfig({
             }
           });
         }
+      },
+      '/uploads': {
+        target: 'http://127.0.0.1:5001',
+        changeOrigin: true
       }
     }
   }

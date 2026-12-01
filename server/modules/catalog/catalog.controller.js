@@ -3,8 +3,16 @@ import { successResponse, errorResponse } from '../../utils/response.js';
 
 export async function getBooks(req, res, next) {
   try {
-    const { q, category, availability, page, limit } = req.query;
-    const result = await catalogService.listBooks({ q, category, availability, page, limit });
+    const { q, category, availability, page, limit, includeHidden } = req.query;
+    const isStaff = req.user?.role === 'admin' || req.user?.role === 'librarian';
+    const result = await catalogService.listBooks({
+      q,
+      category,
+      availability,
+      page,
+      limit,
+      includeHidden: isStaff && includeHidden === 'true'
+    });
     return successResponse(res, result.books, 200, { pagination: result.pagination });
   } catch (err) {
     next(err);
@@ -14,7 +22,8 @@ export async function getBooks(req, res, next) {
 export async function getBook(req, res, next) {
   try {
     const { id } = req.params;
-    const book = await catalogService.getBookById(id);
+    const isStaff = req.user?.role === 'admin' || req.user?.role === 'librarian';
+    const book = await catalogService.getBookById(id, { includeHidden: isStaff });
     return successResponse(res, book);
   } catch (err) {
     next(err);
@@ -23,8 +32,11 @@ export async function getBook(req, res, next) {
 
 export async function createBook(req, res, next) {
   try {
-    const { isbn, title, author, category } = req.body;
-    if (!isbn || !title || !author || !category) {
+    const { isbn, title, title_en, author, author_en, category, category_id, category_ids } = req.body || {};
+    const hasTitle = (title && String(title).trim()) || (title_en && String(title_en).trim());
+    const hasAuthor = (author && String(author).trim()) || (author_en && String(author_en).trim());
+    const hasCategory = category || category_id || (Array.isArray(category_ids) && category_ids.length > 0);
+    if (!isbn || !hasTitle || !hasAuthor || !hasCategory) {
       return errorResponse(res, 'ISBN, title, author, and category are required', 'VALIDATION_ERROR', 400);
     }
     const result = await catalogService.createBook(req.body, req.user?.id);
@@ -37,7 +49,7 @@ export async function createBook(req, res, next) {
 export async function updateBook(req, res, next) {
   try {
     const { id } = req.params;
-    const result = await catalogService.updateBook(id, req.body, req.user?.id);
+    const result = await catalogService.updateBook(id, req.body || {}, req.user?.id);
     return successResponse(res, result, 200, { message: 'Book updated successfully' });
   } catch (err) {
     next(err);
@@ -54,9 +66,11 @@ export async function deleteBook(req, res, next) {
   }
 }
 
-export async function getCategories(_req, res, next) {
+export async function getCategories(req, res, next) {
   try {
-    const categories = await catalogService.getAllCategories();
+    const isStaff = req.user?.role === 'admin' || req.user?.role === 'librarian';
+    const includeHidden = isStaff && req.query.includeHidden === 'true';
+    const categories = await catalogService.getAllCategories({ includeHidden });
     return successResponse(res, categories);
   } catch (err) {
     next(err);
@@ -75,7 +89,7 @@ export async function getAuthors(_req, res, next) {
 export async function submitRating(req, res, next) {
   try {
     const { id } = req.params;
-    const { rating, review } = req.body;
+    const { rating, review } = req.body || {};
 
     if (rating === undefined || rating === null) {
       return errorResponse(res, 'Rating is required', 'VALIDATION_ERROR', 400);
@@ -91,10 +105,15 @@ export async function submitRating(req, res, next) {
       req.user.id,
       ratingVal,
       review || null,
-      req.user.full_name
+      req.user.full_name,
+      req.user.role
     );
 
-    return successResponse(res, result, 200, { message: 'Rating submitted successfully' });
+    return successResponse(res, result, 200, {
+      message: result.status === 'pending'
+        ? 'Rating submitted and awaiting moderation'
+        : 'Rating submitted successfully'
+    });
   } catch (err) {
     next(err);
   }

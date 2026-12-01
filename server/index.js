@@ -7,6 +7,7 @@ import { checkDbConnection, query } from './config/db.js';
 import { initializeDatabase } from './db/initDb.js';
 import { ensureSchemaUpgrades } from './db/migrations.js';
 import { errorHandler } from './middlewares/errorHandler.js';
+import { UPLOADS_DIR } from './middlewares/upload.js';
 import { successResponse } from './utils/response.js';
 
 // Route modules
@@ -16,6 +17,7 @@ import circulationRoutes from './modules/circulation/circulation.routes.js';
 import membersRoutes from './modules/members/members.routes.js';
 import adminRoutes from './modules/admin/admin.routes.js';
 import aiRoutes from './modules/ai/ai.routes.js';
+import storefrontRoutes from './modules/storefront/storefront.routes.js';
 
 const app = express();
 
@@ -33,6 +35,9 @@ app.use(cors({
 app.use(express.json({ limit: '2mb' }));
 app.use(morgan('dev'));
 
+// Serve uploaded storefront & catalog media assets statically
+app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '7d' }));
+
 // API v1 root health check
 app.get('/api/v1/health', async (_req, res) => {
   const dbConnected = await checkDbConnection();
@@ -44,8 +49,9 @@ app.get('/api/v1/health', async (_req, res) => {
   });
 });
 
-// Mount modular API v1 routes as per specification
+// Mount modular API v1 routes
 app.use('/api/v1/auth', authRoutes);
+app.use('/api/v1/storefront', storefrontRoutes);
 app.use('/api/v1/books', catalogRoutes);
 app.use('/api/v1', circulationRoutes);
 app.use('/api/v1/members', membersRoutes);
@@ -63,7 +69,6 @@ async function startServer() {
       console.log('⚡ MySQL not yet initialized or connecting. Running auto-initialization...');
       await initializeDatabase();
     } else {
-      // Check if tables have been seeded
       const tables = await query("SHOW TABLES LIKE 'books'");
       if (tables.length === 0) {
         console.log('⚡ Running initial database schema & seeds...');

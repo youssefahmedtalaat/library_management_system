@@ -17,5 +17,5 @@ export function errorHandler(err, req, res, _next) {
   const errorCode = err.code || 'INTERNAL_SERVER_ERROR';
   const message = err.message || 'An unexpected internal error occurred';
 
-  return errorResponse(res, message, errorCode, statusCode);
+  return errorResponse(res, message, errorCode, statusCode, err.details || null);
 }
