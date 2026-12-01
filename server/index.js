@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import morgan from 'morgan';
 import crypto from 'crypto';
+import fs from 'fs';
 import { env } from './config/env.js';
 import { checkDbConnection, query } from './config/db.js';
 import { initializeDatabase } from './db/initDb.js';
@@ -78,14 +79,28 @@ async function startServer() {
       }
     }
 
-    app.listen(env.port, '0.0.0.0', () => {
-      console.log(`\n======================================================`);
-      console.log(`🚀 Smart Library LMS Backend Server Running!`);
-      console.log(`📡 URL: http://localhost:${env.port}`);
-      console.log(`🩺 Health: http://localhost:${env.port}/api/v1/health`);
-      console.log(`📚 API Base: http://localhost:${env.port}/api/v1`);
-      console.log(`======================================================\n`);
-    });
+    const socketPath = process.env.SOCKET_PATH;
+    if (socketPath) {
+      if (fs.existsSync(socketPath)) {
+        try { fs.unlinkSync(socketPath); } catch { /* ignore */ }
+      }
+      app.listen(socketPath, () => {
+        try { fs.chmodSync(socketPath, 0o660); } catch { /* ignore */ }
+        console.log(`\n======================================================`);
+        console.log(`🚀 Smart Library LMS Backend Server Running!`);
+        console.log(`📡 Unix Socket: ${socketPath}`);
+        console.log(`======================================================\n`);
+      });
+    } else {
+      app.listen(env.port, '0.0.0.0', () => {
+        console.log(`\n======================================================`);
+        console.log(`🚀 Smart Library LMS Backend Server Running!`);
+        console.log(`📡 URL: http://localhost:${env.port}`);
+        console.log(`🩺 Health: http://localhost:${env.port}/api/v1/health`);
+        console.log(`📚 API Base: http://localhost:${env.port}/api/v1`);
+        console.log(`======================================================\n`);
+      });
+    }
   } catch (error) {
     console.error('❌ Failed to start server:', error);
     process.exit(1);
