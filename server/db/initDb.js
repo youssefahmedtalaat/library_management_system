@@ -3,6 +3,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import mysql from 'mysql2/promise';
 import { env } from '../config/env.js';
+import { ensureSchemaUpgrades } from './migrations.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -51,6 +52,8 @@ export async function initializeDatabase() {
     } catch {
       // Column already exists, ignore
     }
+
+    await ensureSchemaUpgrades();
 
     const seedsSql = fs.readFileSync(path.join(__dirname, 'seeds.sql'), 'utf-8');
     console.log('⏳ Running seeds.sql...');

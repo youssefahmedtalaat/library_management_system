@@ -5,6 +5,7 @@ import crypto from 'crypto';
 import { env } from './config/env.js';
 import { checkDbConnection, query } from './config/db.js';
 import { initializeDatabase } from './db/initDb.js';
+import { ensureSchemaUpgrades } from './db/migrations.js';
 import { errorHandler } from './middlewares/errorHandler.js';
 import { successResponse } from './utils/response.js';
 
@@ -67,6 +68,8 @@ async function startServer() {
       if (tables.length === 0) {
         console.log('⚡ Running initial database schema & seeds...');
         await initializeDatabase();
+      } else {
+        await ensureSchemaUpgrades();
       }
     }
 

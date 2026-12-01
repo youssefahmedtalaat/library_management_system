@@ -140,6 +140,7 @@ CREATE TABLE IF NOT EXISTS reservations (
   id INT AUTO_INCREMENT PRIMARY KEY,
   book_id INT NOT NULL,
   member_id INT NOT NULL,
+  copy_id INT NULL,
   queue_position INT NOT NULL DEFAULT 1,
   status ENUM('pending', 'fulfilled', 'cancelled', 'expired') NOT NULL DEFAULT 'pending',
   placed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -148,7 +149,8 @@ CREATE TABLE IF NOT EXISTS reservations (
   FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE,
   INDEX idx_res_book_queue (book_id, queue_position),
   INDEX idx_res_member (member_id),
-  INDEX idx_res_status (status)
+  INDEX idx_res_status (status),
+  INDEX idx_res_copy (copy_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 11. Fines on overdue loans or damages

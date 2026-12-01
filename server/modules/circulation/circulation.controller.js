@@ -60,6 +60,25 @@ export async function createReservation(req, res, next) {
   }
 }
 
+export async function checkoutCart(req, res, next) {
+  try {
+    const { bookIds } = req.body;
+    const memberId = req.body.memberId || req.user?.member_id;
+
+    if (!Array.isArray(bookIds) || bookIds.length === 0) {
+      return errorResponse(res, 'bookIds must be a non-empty array', 'VALIDATION_ERROR', 400);
+    }
+    if (!memberId) {
+      return errorResponse(res, 'Only library members can checkout a borrowing cart', 'MEMBER_REQUIRED', 403);
+    }
+
+    const result = await circService.checkoutCart({ bookIds, memberId }, req.user?.id);
+    return successResponse(res, result, result.placed > 0 ? 201 : 200);
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function getReservations(req, res, next) {
   try {
     const { bookId, memberId, status } = req.query;

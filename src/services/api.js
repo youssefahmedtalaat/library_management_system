@@ -85,6 +85,7 @@ export const api = {
     returnLoan: (loanId) => request(`/loans/${loanId}/return`, { method: 'POST' }),
     renewLoan: (loanId) => request(`/loans/${loanId}/renew`, { method: 'POST' }),
     placeReservation: (resData) => request('/reservations', { method: 'POST', body: JSON.stringify(resData) }),
+    checkoutCart: (bookIds) => request('/cart/checkout', { method: 'POST', body: JSON.stringify({ bookIds }) }),
     listReservations: (params = {}) => {
       const search = new URLSearchParams();
       if (params.bookId) search.append('bookId', params.bookId);
@@ -111,13 +112,20 @@ export const api = {
     get: (id) => request(`/members/${id}`)
   },
 
-  // AI Assistant Discovery
+  // AI Assistant (agentic: search, cart, holds, navigation)
   ai: {
-    ask: ({ prompt, message, locale }) =>
+    ask: ({ prompt, message, locale, history, cart, lastResults }) =>
       request('/ai/assistant', {
         method: 'POST',
-        body: JSON.stringify({ prompt: prompt || message, locale: locale || 'ar' })
-      })
+        body: JSON.stringify({
+          prompt: prompt || message,
+          locale: locale || 'ar',
+          history: Array.isArray(history) ? history : [],
+          cart: Array.isArray(cart) ? cart : [],
+          lastResults: Array.isArray(lastResults) ? lastResults : []
+        })
+      }),
+    capabilities: () => request('/ai/capabilities')
   },
 
   // Admin

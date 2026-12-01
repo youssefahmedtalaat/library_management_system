@@ -20,6 +20,9 @@ router.post('/loans', authenticateToken, requireRole('librarian', 'admin'), circ
 router.post('/loans/:id/return', authenticateToken, requireRole('librarian', 'admin'), circController.returnLoan);
 router.post('/loans/:id/renew', authenticateToken, circController.renewLoan);
 
+// Borrowing cart checkout (places pickup holds or joins wait queues)
+router.post('/cart/checkout', authenticateToken, circController.checkoutCart);
+
 // Reservations
 router.post('/reservations', authenticateToken, circController.createReservation);
 router.get('/reservations', authenticateToken, circController.getReservations);

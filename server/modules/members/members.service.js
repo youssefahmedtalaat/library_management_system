@@ -29,7 +29,7 @@ export async function getMemberLoans(memberId, status = 'active') {
 
 export async function getMemberReservations(memberId) {
   return await query(
-    `SELECT r.id, r.book_id, r.queue_position, r.status, r.placed_at, r.expires_at,
+    `SELECT r.id, r.book_id, r.copy_id, r.queue_position, r.status, r.placed_at, r.expires_at,
             b.title AS book_title, b.isbn, b.cover_url,
             GROUP_CONCAT(DISTINCT a.name SEPARATOR ', ') AS author_name
      FROM reservations r

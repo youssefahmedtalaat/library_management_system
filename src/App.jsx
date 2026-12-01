@@ -37,9 +37,11 @@ import {
   Settings,
   Shield,
   ShieldCheck,
+  ShoppingCart,
   Sparkles,
   Star,
   Sun,
+  Trash2,
   User,
   Users,
   X,
@@ -133,6 +135,18 @@ const roleHome = (role) =>
 
 const FALLBACK_COVER =
   "https://images.unsplash.com/photo-1507842217343-583bb7270b66?auto=format&fit=crop&w=800&q=80";
+
+const CART_KEY = "library_borrowing_cart";
+
+/** Restore the borrowing cart from localStorage, tolerating old/corrupt data. */
+function loadStoredCart() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CART_KEY) || "[]");
+    return Array.isArray(saved) ? saved.filter((book) => book && book.id != null) : [];
+  } catch {
+    return [];
+  }
+}
 
 /** Merge a REST book with the bilingual seed record that shares its ISBN. */
 function toBook(remote, seed, index) {
@@ -378,7 +392,7 @@ function FormModal({ title, onClose, onSubmit, submitLabel, children, t }) {
    Public chrome
    ═══════════════════════════════════════════════════════════ */
 
-function PublicNav({ t, lang, setLang, dark, setDark, onAI, path, currentUser, onLogout, loanCount }) {
+function PublicNav({ t, lang, setLang, dark, setDark, onAI, path, currentUser, onLogout, loanCount, cartCount = 0, onCart }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const go = (to) => { navigate(to); setMobileOpen(false); };
 
@@ -398,6 +412,10 @@ function PublicNav({ t, lang, setLang, dark, setDark, onAI, path, currentUser, o
         </button>
       </nav>
       <div className="nav-tools">
+        <Button variant="ghost" className="icon-btn cart-nav-btn" onClick={onCart} title={t("nav.cart")}>
+          <ShoppingCart size={18} />
+          {cartCount > 0 && <span className="count cart-count">{cartCount}</span>}
+        </Button>
         <Button variant="ghost" className="icon-btn" onClick={() => setDark(!dark)} title={t("nav.toggleTheme")}>
           {dark ? <Sun size={18} /> : <Moon size={18} />}
         </Button>
@@ -426,6 +444,10 @@ function PublicNav({ t, lang, setLang, dark, setDark, onAI, path, currentUser, o
         <div className="mobile-nav">
           <Button variant="ghost" onClick={() => go("/")}><BookOpen size={18} />{t("nav.catalog")}</Button>
           <Button variant="ghost" onClick={() => go("/my-loans")}><Clock size={18} />{t("nav.loans")}</Button>
+          <Button variant="ghost" onClick={() => { onCart(); setMobileOpen(false); }}>
+            <ShoppingCart size={18} />{t("nav.cart")}
+            {cartCount > 0 && <span className="count">{cartCount}</span>}
+          </Button>
           <Button variant="ai" onClick={() => { onAI(); setMobileOpen(false); }}><Sparkles size={18} />{t("nav.assistant")}</Button>
           {currentUser?.role === "admin" && (
             <Button variant="secondary" onClick={() => go("/admin")}><Shield size={18} />{t("nav.adminPanel")}</Button>
@@ -465,7 +487,7 @@ function AIBanner({ t, onAI }) {
   );
 }
 
-function BookCard({ book, lang, t, onDetails, onReserve }) {
+function BookCard({ book, lang, t, onDetails, onReserve, onAddToCart, inCart }) {
   const pct = Math.min(100, Math.round((book.available / (book.total || 1)) * 100));
   return (
     <article className="book-card">
@@ -504,6 +526,16 @@ function BookCard({ book, lang, t, onDetails, onReserve }) {
           <Button variant={book.available > 0 ? "primary" : "ai"} onClick={() => onReserve(book)}>
             {book.available > 0 ? <BookmarkCheck size={16} /> : <Clock size={16} />}
             {book.available > 0 ? t("book.hold") : t("book.queue")}
+          </Button>
+          <Button
+            variant="ghost"
+            className="cart-add-btn"
+            onClick={() => onAddToCart(book)}
+            disabled={inCart}
+            title={inCart ? t("book.inCart") : t("book.addToCart")}
+            aria-label={inCart ? t("book.inCart") : t("book.addToCart")}
+          >
+            {inCart ? <CheckCircle2 size={17} /> : <ShoppingCart size={17} />}
           </Button>
         </div>
       </div>
@@ -558,7 +590,7 @@ function Footer({ t, onAI }) {
    Public catalog
    ═══════════════════════════════════════════════════════════ */
 
-function Catalog({ books, lang, t, onAI, onDetails, onReserve, initialQuery }) {
+function Catalog({ books, lang, t, onAI, onDetails, onReserve, initialQuery, onAddToCart, cartIds }) {
   const [search, setSearch] = useState(initialQuery || "");
   const [category, setCategory] = useState("");
   const [availability, setAvailability] = useState("all");
@@ -638,6 +670,8 @@ function Catalog({ books, lang, t, onAI, onDetails, onReserve, initialQuery }) {
                 t={t}
                 onDetails={() => onDetails(book)}
                 onReserve={onReserve}
+                onAddToCart={onAddToCart}
+                inCart={cartIds?.has(book.id) || cartIds?.has(book.isbn)}
               />
             ))}
           </section>
@@ -1670,7 +1704,11 @@ function MemberLoans({ t, lang, books, loans, reservations, policies, currentUse
                   <h3>{book ? bookTitle(book, lang) : "—"}</h3>
                   <p>{t("member.reservedOn", { date: formatDate(r.placed, lang), expires: formatDate(r.expires, lang) })}</p>
                 </div>
-                <Badge status="reserved">{t("member.queuePosition", { n: r.position })}</Badge>
+                <Badge status="reserved">
+                  {r.kind === "pickup"
+                    ? t("member.readyForPickup")
+                    : t("member.queuePosition", { n: r.position })}
+                </Badge>
                 <Button variant="danger" onClick={() => onCancelHold(r)}><X />{t("member.cancelHold")}</Button>
               </article>
             );
@@ -1906,7 +1944,7 @@ function LoginModal({ t, lang, onClose, onToast, onLoginSuccess }) {
    Book details modal
    ═══════════════════════════════════════════════════════════ */
 
-function BookModal({ t, lang, book, onClose, onReserve, onRate, onCopyStatus, isStaff }) {
+function BookModal({ t, lang, book, onClose, onReserve, onRate, onCopyStatus, isStaff, onAddToCart, inCart }) {
   const [rating, setRating] = useState(0);
   const [hover, setHover] = useState(0);
   const [review, setReview] = useState("");
@@ -2051,6 +2089,16 @@ function BookModal({ t, lang, book, onClose, onReserve, onRate, onCopyStatus, is
           <div>
             <Button onClick={onClose}>{t("common.close")}</Button>
             <Button
+              variant="ghost"
+              className={inCart ? "in-cart-btn" : ""}
+              onClick={() => onAddToCart(book)}
+              disabled={inCart}
+              title={inCart ? t("book.inCart") : t("book.addToCart")}
+            >
+              {inCart ? <CheckCircle2 /> : <ShoppingCart />}
+              {inCart ? t("book.inCart") : t("book.addToCart")}
+            </Button>
+            <Button
               variant={book.available > 0 ? "primary" : "ai"}
               onClick={() => { onReserve(book); onClose(); }}
             >
@@ -2067,28 +2115,71 @@ function BookModal({ t, lang, book, onClose, onReserve, onRate, onCopyStatus, is
    AI drawer
    ═══════════════════════════════════════════════════════════ */
 
-function AIDrawer({ t, lang, onClose, prompt, onDetails, books }) {
+function AIDrawer({
+  t,
+  lang,
+  prompt,
+  books,
+  cart,
+  currentUser,
+  onClose,
+  onDetails,
+  onAddToCart,
+  onAgentResult,
+}) {
   const [value, setValue] = useState("");
   const [messages, setMessages] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [lastResults, setLastResults] = useState([]);
   const bottomRef = useRef(null);
   const sentPrompt = useRef(false);
+
+  const resolveBook = useCallback(
+    (remote) =>
+      books.find(
+        (book) =>
+          Number(book.id) === Number(remote?.id) ||
+          (remote?.isbn && book.isbn === remote.isbn)
+      ) || remote,
+    [books]
+  );
 
   const send = useCallback(async (textToSend) => {
     const q = (textToSend ?? "").trim();
     if (!q || loading) return;
+
+    const history = messages
+      .slice(-10)
+      .map((m) => ({ role: m.sender === "user" ? "user" : "assistant", text: m.text || "" }))
+      .filter((m) => m.text.trim());
+
     setMessages((prev) => [...prev, { sender: "user", text: q }]);
     setValue("");
     setLoading(true);
+
     try {
-      const res = await api.ai.ask({ prompt: q, locale: lang });
-      if (!res?.answer) throw new Error("empty");
+      const res = await api.ai.ask({
+        prompt: q,
+        locale: lang,
+        history,
+        cart,
+        lastResults,
+      });
+
+      if (!res?.reply) throw new Error("empty");
+
       setMessages((prev) => [...prev, {
         sender: "assistant",
-        text: res.answer,
-        matchedBooks: (res.matched_books?.length ? res.matched_books : books.slice(0, 2)),
+        text: res.reply,
+        matchedBooks: res.matchedBooks || [],
+        suggestions: res.suggestions || [],
+        requiresAuth: (res.actions || []).some((action) => action.type === "requires_auth"),
+        engine: res.engine,
       }]);
+      setLastResults(res.lastResults || []);
+      onAgentResult?.(res);
     } catch {
+      // Offline / API error: keep the drawer useful with local matching.
       const lower = q.toLowerCase();
       let matched = books.filter((b) =>
         `${b.title} ${b.titleEn} ${b.category} ${b.categoryEn} ${b.author} ${b.authorEn}`
@@ -2097,15 +2188,17 @@ function AIDrawer({ t, lang, onClose, prompt, onDetails, books }) {
           .some((word) => word && lower.includes(word))
       );
       if (!matched.length) matched = books.slice(0, 2);
+      const fallbackMatches = matched.slice(0, 3);
+      setLastResults(fallbackMatches);
       setMessages((prev) => [...prev, {
         sender: "assistant",
         text: t("ai.fallback"),
-        matchedBooks: matched.slice(0, 2),
+        matchedBooks: fallbackMatches,
       }]);
     } finally {
       setLoading(false);
     }
-  }, [books, lang, loading, t]);
+  }, [books, cart, lang, lastResults, loading, messages, onAgentResult, t]);
 
   // Fire the seeded prompt exactly once
   useEffect(() => {
@@ -2124,6 +2217,7 @@ function AIDrawer({ t, lang, onClose, prompt, onDetails, books }) {
   }, [onClose]);
 
   const suggestions = [t("ai.suggestion1"), t("ai.suggestion2"), t("ai.suggestion3"), t("ai.suggestion4")];
+  const lastAssistant = messages.map((m) => m.sender).lastIndexOf("assistant");
 
   return (
     <div className="drawer-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -2142,43 +2236,82 @@ function AIDrawer({ t, lang, onClose, prompt, onDetails, books }) {
 
         <div className="messages">
           <div className="assistant-msg">
-            <span><Bot />{t("ai.recommendation")}</span>
-            <p>{t("ai.welcome")}</p>
+            <span><Bot />{t("ai.librarian")}</span>
+            <p className="ai-msg-text">{t("ai.welcome")}</p>
           </div>
 
           {!messages.length && (
             <div className="suggestions">
               {suggestions.map((s) => (
-                <button key={s} onClick={() => send(s)}>⚡ {s}</button>
+                <button key={s} onClick={() => send(s)}>{s}</button>
               ))}
             </div>
           )}
 
-          {messages.map((m, i) => (
-            <div key={i} className="conversation">
-              {m.sender === "user" ? (
-                <div className="user-msg">{m.text}</div>
-              ) : (
+          {messages.map((m, i) => {
+            if (m.sender === "user") {
+              return <div key={i} className="conversation"><div className="user-msg">{m.text}</div></div>;
+            }
+
+            return (
+              <div key={i} className="conversation">
                 <div className="assistant-msg">
                   <span><Bot />{t("ai.librarian")}</span>
-                  <p>{m.text}</p>
-                  {m.matchedBooks?.map((b) => (
-                    <article key={b.isbn || b.id} className="ai-result">
-                      <img src={b.cover || FALLBACK_COVER} alt="" onError={(e) => { e.currentTarget.src = FALLBACK_COVER; }} />
-                      <div>
-                        <b>{bookTitle(b, lang)}</b>
-                        <small>{bookAuthor(b, lang)}</small>
-                        <Badge status={b.available > 0 ? "available" : "reserved"}>
-                          {b.available > 0 ? t("ai.copiesAvailable", { n: b.available }) : t("status.waitlist")}
-                        </Badge>
-                      </div>
-                      <Button onClick={() => onDetails(b)}>{t("ai.view")}</Button>
-                    </article>
-                  ))}
+                  <p className="ai-msg-text">{m.text}</p>
+
+                  {m.matchedBooks?.map((remote) => {
+                    const book = resolveBook(remote);
+                    const inCart = cart.some(
+                      (item) => Number(item.id) === Number(book.id) || (book.isbn && item.isbn === book.isbn)
+                    );
+                    return (
+                      <article key={book.isbn || book.id} className="ai-result">
+                        <img src={book.cover || FALLBACK_COVER} alt="" onError={(e) => { e.currentTarget.src = FALLBACK_COVER; }} />
+                        <div>
+                          <b>{bookTitle(book, lang)}</b>
+                          <small>{bookAuthor(book, lang)}</small>
+                          <Badge status={book.available > 0 ? "available" : "reserved"}>
+                            {book.available > 0 ? t("ai.copiesAvailable", { n: book.available }) : t("status.waitlist")}
+                          </Badge>
+                        </div>
+                        <div className="ai-result-actions">
+                          <Button onClick={() => onDetails(book)}>{t("ai.view")}</Button>
+                          <Button
+                            variant="ghost"
+                            onClick={() => onAddToCart(book)}
+                            disabled={inCart}
+                            title={inCart ? t("ai.inCart") : t("ai.addToCart")}
+                          >
+                            {inCart ? <CheckCircle2 size={14} /> : <ShoppingCart size={14} />}
+                            {inCart ? t("ai.inCart") : t("ai.addToCart")}
+                          </Button>
+                        </div>
+                      </article>
+                    );
+                  })}
+
+                  {m.requiresAuth && !currentUser && (
+                    <div className="ai-inline-action">
+                      <Button
+                        variant="primary"
+                        onClick={() => { onClose(); navigate("/login"); }}
+                      >
+                        <LogIn size={15} />{t("ai.signIn")}
+                      </Button>
+                    </div>
+                  )}
+
+                  {i === lastAssistant && m.suggestions?.length > 0 && (
+                    <div className="suggestions chat-suggestions">
+                      {m.suggestions.slice(0, 4).map((s) => (
+                        <button key={s} onClick={() => send(s)}>{s}</button>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-          ))}
+              </div>
+            );
+          })}
 
           {loading && (
             <div className="assistant-msg"><span><Sparkles />{t("ai.thinking")}</span></div>
@@ -2197,6 +2330,119 @@ function AIDrawer({ t, lang, onClose, prompt, onDetails, books }) {
             <Send />
           </Button>
         </div>
+      </aside>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════
+   Borrowing cart drawer
+   ═══════════════════════════════════════════════════════════ */
+
+function CartDrawer({
+  t,
+  lang,
+  cart,
+  currentUser,
+  checkoutBusy,
+  onClose,
+  onDetails,
+  onRemove,
+  onClear,
+  onCheckout,
+}) {
+  useEffect(() => {
+    const onKey = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <div className="drawer-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <aside className="cart-drawer">
+        <div className="drawer-head">
+          <span className="cart-orb"><ShoppingCart /></span>
+          <div>
+            <span className="eyebrow">{t("cart.eyebrow")}</span>
+            <h2>{t("cart.title")}</h2>
+            <p>{t("cart.sub")}</p>
+          </div>
+          <Button variant="ghost" className="icon-btn" onClick={onClose} title={t("common.close")}><X /></Button>
+        </div>
+
+        {cart.length === 0 ? (
+          <div className="cart-empty">
+            <span><ShoppingCart /></span>
+            <h3>{t("cart.empty")}</h3>
+            <p>{t("cart.emptyDesc")}</p>
+            <Button variant="primary" onClick={() => { onClose(); navigate("/"); }}>
+              <BookOpen size={16} />{t("cart.browse")}
+            </Button>
+          </div>
+        ) : (
+          <>
+            <div className="cart-summary">
+              <span>{t("cart.itemCount", { n: cart.length })}</span>
+              <Button variant="ghost" className="cart-clear" onClick={onClear}>
+                <Trash2 size={14} />{t("cart.clear")}
+              </Button>
+            </div>
+
+            <div className="cart-items">
+              {cart.map((book) => (
+                <article key={book.isbn || book.id} className="cart-item">
+                  <img
+                    src={book.cover || FALLBACK_COVER}
+                    alt=""
+                    onError={(e) => { e.currentTarget.src = FALLBACK_COVER; }}
+                  />
+                  <div className="cart-item-main">
+                    <button className="title-link" onClick={() => onDetails(book)}>{bookTitle(book, lang)}</button>
+                    <small>{bookAuthor(book, lang)}</small>
+                    <div className="cart-item-meta">
+                      <Badge status={book.available > 0 ? "available" : "reserved"}>
+                        {book.available > 0 ? t("cart.available", { n: book.available }) : t("cart.waitlist")}
+                      </Badge>
+                      <span><MapPin size={13} />{bookShelf(book, lang)}</span>
+                    </div>
+                  </div>
+                  <div className="cart-item-actions">
+                    <Button
+                      variant="ghost"
+                      className="icon-btn"
+                      onClick={() => onDetails(book)}
+                      title={t("cart.details")}
+                    >
+                      <Eye size={16} />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      className="icon-btn"
+                      onClick={() => onRemove(book)}
+                      title={t("cart.remove")}
+                    >
+                      <Trash2 size={16} />
+                    </Button>
+                  </div>
+                </article>
+              ))}
+            </div>
+
+            <div className="cart-foot">
+              <p className="cart-note"><ShieldCheck />{t("cart.checkoutNote")}</p>
+              {currentUser ? (
+                <Button variant="primary" className="cart-checkout" onClick={onCheckout} disabled={checkoutBusy}>
+                  <BookmarkCheck size={16} />
+                  {checkoutBusy ? t("common.processing") : t("cart.checkout")}
+                </Button>
+              ) : (
+                <Button variant="primary" className="cart-checkout" onClick={() => { onClose(); navigate("/login"); }}>
+                  <LogIn size={16} />{t("cart.signIn")}
+                </Button>
+              )}
+            </div>
+          </>
+        )}
       </aside>
     </div>
   );
@@ -2274,6 +2520,9 @@ export default function App() {
   const [selected, setSelected] = useState(null);
   const [toast, setToast] = useState("");
   const [catalogQuery, setCatalogQuery] = useState("");
+  const [cart, setCart] = useState(loadStoredCart);
+  const [cartOpen, setCartOpen] = useState(false);
+  const [checkoutBusy, setCheckoutBusy] = useState(false);
 
   const [currentUser, setCurrentUser] = useState(() => {
     try {
@@ -2295,6 +2544,30 @@ export default function App() {
     document.documentElement.classList.toggle("dark", dark);
     localStorage.setItem("library_theme", dark ? "dark" : "light");
   }, [dark]);
+
+  /* ── Borrowing cart persistence & hydration ── */
+  useEffect(() => {
+    try {
+      localStorage.setItem(CART_KEY, JSON.stringify(cart));
+    } catch {
+      /* quota or private mode — the in-memory cart still works */
+    }
+  }, [cart]);
+
+  useEffect(() => {
+    setCart((prev) => {
+      let changed = false;
+      const next = prev.map((item) => {
+        const fresh = books.find(
+          (book) => Number(book.id) === Number(item.id) || (item.isbn && book.isbn === item.isbn)
+        );
+        if (!fresh) return item;
+        changed = true;
+        return { ...item, ...fresh };
+      });
+      return changed ? next : prev;
+    });
+  }, [books]);
 
   /* ── Load the live catalog, merged with bilingual seed records ── */
   useEffect(() => {
@@ -2340,6 +2613,204 @@ export default function App() {
     navigate("/login");
     return false;
   }, [currentUser]);
+
+  /* ── Borrowing cart actions ── */
+  const cartIds = useMemo(
+    () => new Set(cart.flatMap((book) => [book.id, book.isbn]).filter(Boolean)),
+    [cart]
+  );
+
+  const addToCart = useCallback((book) => {
+    if (!book) return;
+    const title = bookTitle(book, lang);
+    if (cart.some((item) => Number(item.id) === Number(book.id) || (book.isbn && item.isbn === book.isbn))) {
+      setToast(t("cart.alreadyThere", { title }));
+      return;
+    }
+    setCart((prev) => [...prev, book]);
+    setToast(t("cart.addedToast", { title }));
+  }, [cart, lang, t]);
+
+  const removeFromCart = useCallback((book) => {
+    setCart((prev) => prev.filter(
+      (item) => Number(item.id) !== Number(book.id) && (!book.isbn || item.isbn !== book.isbn)
+    ));
+    setToast(t("cart.removedToast", { title: bookTitle(book, lang) }));
+  }, [lang, t]);
+
+  const clearCart = useCallback(() => {
+    setCart([]);
+    setToast(t("cart.clearedToast"));
+  }, [t]);
+
+  const checkoutCart = useCallback(async () => {
+    if (!currentUser) {
+      setCartOpen(false);
+      navigate("/login");
+      return;
+    }
+    if (cart.length === 0 || checkoutBusy) return;
+
+    setCheckoutBusy(true);
+    const items = [...cart];
+    let results = [];
+
+    try {
+      const data = await api.circulation.checkoutCart(items.map((book) => book.id));
+      results = Array.isArray(data?.results) ? data.results : [];
+    } catch (err) {
+      if (err?.status && err.status < 500) {
+        setToast(err.message || t("common.error"));
+        setCheckoutBusy(false);
+        return;
+      }
+      // Backend unreachable: keep the demo usable with local holds.
+      results = items.map((book) => ({
+        bookId: book.id,
+        ok: true,
+        kind: book.available > 0 ? "pickup" : "queue",
+        localFallback: true
+      }));
+    }
+
+    const successful = results.filter((result) => result.ok);
+
+    if (successful.length > 0) {
+      setReservations((prev) => {
+        const existing = new Set(prev.map((reservation) => String(reservation.id)));
+        const additions = successful
+          .map((result, index) => {
+            const book = items.find((item) => Number(item.id) === Number(result.bookId));
+            const reservationId = result.reservation?.id || `R-${Date.now()}-${index}`;
+            return {
+              id: reservationId,
+              bookId: Number(result.bookId),
+              book,
+              memberCode: currentUser?.memberCode || MEMBERS[0].code,
+              position: result.reservation?.queue_position || 1,
+              placed: Date.now(),
+              expires: result.reservation?.expires_at
+                ? new Date(result.reservation.expires_at).getTime()
+                : Date.now() + policies.holdHours * 3600000,
+              status: "active",
+              notified: false,
+              kind: result.kind
+            };
+          })
+          .filter((reservation) => !existing.has(String(reservation.id)));
+        return [...additions, ...prev];
+      });
+
+      const pickupIds = new Set(
+        successful
+          .filter((result) => result.kind === "pickup")
+          .map((result) => Number(result.bookId))
+      );
+      if (pickupIds.size > 0) {
+        setBooks((prev) => prev.map((book) => (
+          pickupIds.has(Number(book.id))
+            ? { ...book, available: Math.max(0, book.available - 1) }
+            : book
+        )));
+      }
+
+      const placedIds = new Set(successful.map((result) => Number(result.bookId)));
+      setCart((prev) => prev.filter((book) => !placedIds.has(Number(book.id))));
+    }
+
+    const failed = results.filter((result) => !result.ok).length;
+    if (successful.length === items.length) {
+      setCartOpen(false);
+      setToast(t("cart.checkoutToast", { n: successful.length }));
+    } else if (successful.length > 0) {
+      setToast(t("cart.checkoutPartial", { ok: successful.length, total: items.length, failed }));
+    } else {
+      setToast(t("common.error"));
+    }
+
+    setCheckoutBusy(false);
+  }, [cart, checkoutBusy, currentUser, policies.holdHours, t]);
+
+  /** Apply cart changes and UI actions returned by the AI agent. */
+  const applyAgentResult = useCallback((res) => {
+    if (!res) return;
+
+    if (Array.isArray(res.cart)) {
+      setCart(res.cart.map((item) => (
+        books.find(
+          (book) => Number(book.id) === Number(item.id) || (item.isbn && book.isbn === item.isbn)
+        ) || item
+      )));
+    }
+
+    for (const action of res.actions || []) {
+      if (action.type === "hold_placed" && action.reservation) {
+        const book = books.find(
+          (candidate) => Number(candidate.id) === Number(action.book?.id)
+        ) || action.book;
+        if (action.reservation.kind === "pickup") {
+          setBooks((prev) => prev.map((candidate) => (
+            Number(candidate.id) === Number(action.book?.id)
+              ? { ...candidate, available: Math.max(0, candidate.available - 1) }
+              : candidate
+          )));
+        }
+        setReservations((prev) => {
+          if (prev.some((reservation) => String(reservation.id) === String(action.reservation.id))) {
+            return prev;
+          }
+          return [
+            {
+              id: action.reservation.id,
+              bookId: Number(action.book?.id || action.reservation.bookId),
+              book,
+              memberCode: currentUser?.memberCode || MEMBERS[0].code,
+              position: action.reservation.queuePosition || 1,
+              placed: Date.now(),
+              expires: action.reservation.expiresAt
+                ? new Date(action.reservation.expiresAt).getTime()
+                : Date.now() + policies.holdHours * 3600000,
+              status: "active",
+              notified: false,
+              kind: action.reservation.kind
+            },
+            ...prev
+          ];
+        });
+        setToast(t("modal.heldToast"));
+      } else if (action.type === "hold_cancelled") {
+        const cancelled = reservations.find(
+          (reservation) => String(reservation.id) === String(action.reservationId)
+        );
+        if (cancelled?.kind === "pickup") {
+          setBooks((prev) => prev.map((candidate) => (
+            Number(candidate.id) === Number(cancelled.bookId)
+              ? { ...candidate, available: Math.min(candidate.total, candidate.available + 1) }
+              : candidate
+          )));
+        }
+        setReservations((prev) => prev.filter(
+          (reservation) => String(reservation.id) !== String(action.reservationId)
+        ));
+        setToast(t("res.cancelledToast"));
+      } else if (action.type === "open_cart") {
+        setAiOpen(false);
+        setAiPrompt("");
+        setCartOpen(true);
+      } else if (action.type === "navigate" && action.path) {
+        setAiOpen(false);
+        setAiPrompt("");
+        navigate(action.path);
+      } else if (action.type === "open_book") {
+        const book = books.find(
+          (candidate) => Number(candidate.id) === Number(action.book?.id)
+        ) || action.book;
+        setAiOpen(false);
+        setAiPrompt("");
+        setSelected(book);
+      }
+    }
+  }, [books, currentUser, policies.holdHours, reservations, t]);
 
   /* ── Circulation actions ── */
   const issueLoan = useCallback((barcode, memberCode) => {
@@ -2423,12 +2894,30 @@ export default function App() {
     setToast(t("res.notifiedToast"));
   }, [t]);
 
-  const cancelReservation = useCallback((res) => {
+  const cancelReservation = useCallback(async (res) => {
     setReservations((prev) =>
       prev
         .filter((r) => r.id !== res.id)
         .map((r) => (r.bookId === res.bookId && r.position > res.position ? { ...r, position: r.position - 1 } : r))
     );
+
+    if (res.kind === "pickup") {
+      setBooks((prev) => prev.map((book) => (
+        Number(book.id) === Number(res.bookId)
+          ? { ...book, available: Math.min(book.total, book.available + 1) }
+          : book
+      )));
+    }
+
+    // Server-side holds have numeric ids; mock demo holds do not.
+    if (typeof res.id === "number") {
+      try {
+        await api.circulation.cancelReservation(res.id);
+      } catch {
+        /* optimistic local removal — the server may already have expired it */
+      }
+    }
+
     setToast(t("res.cancelledToast"));
   }, [t]);
 
@@ -2579,6 +3068,7 @@ export default function App() {
               t={t} lang={lang} setLang={setLang} dark={dark} setDark={setDark}
               path={path} onAI={() => openAI()} currentUser={currentUser}
               onLogout={handleLogout} loanCount={activeLoanCount}
+              cartCount={cart.length} onCart={() => setCartOpen(true)}
             />
             <AccessDenied t={t} />
             <Footer t={t} onAI={openAI} />
@@ -2590,6 +3080,7 @@ export default function App() {
             t={t} lang={lang} setLang={setLang} dark={dark} setDark={setDark}
             path={path} onAI={() => openAI()} currentUser={currentUser}
             onLogout={handleLogout} loanCount={activeLoanCount}
+            cartCount={cart.length} onCart={() => setCartOpen(true)}
           />
           {path === "/my-loans" ? (
             currentUser ? (
@@ -2606,6 +3097,7 @@ export default function App() {
               books={books} lang={lang} t={t} onAI={openAI}
               onDetails={setSelected} onReserve={reserveBook}
               initialQuery={catalogQuery}
+              onAddToCart={addToCart} cartIds={cartIds}
             />
           )}
           {path === "/my-loans" && <Footer t={t} onAI={openAI} />}
@@ -2627,14 +3119,31 @@ export default function App() {
           onReserve={reserveBook}
           onRate={rateBook}
           onCopyStatus={(code, status) => setToast(t("modal.copyStatusToast", { code, status }))}
+          onAddToCart={addToCart}
+          inCart={cartIds.has(selected.id) || cartIds.has(selected.isbn)}
         />
       )}
 
       {aiOpen && (
         <AIDrawer
-          t={t} lang={lang} prompt={aiPrompt} books={books}
+          t={t} lang={lang} prompt={aiPrompt} books={books} cart={cart}
+          currentUser={currentUser}
           onClose={() => { setAiOpen(false); setAiPrompt(""); }}
           onDetails={(b) => { setAiOpen(false); setAiPrompt(""); setSelected(b); }}
+          onAddToCart={addToCart}
+          onAgentResult={applyAgentResult}
+        />
+      )}
+
+      {cartOpen && (
+        <CartDrawer
+          t={t} lang={lang} cart={cart} currentUser={currentUser}
+          checkoutBusy={checkoutBusy}
+          onClose={() => setCartOpen(false)}
+          onDetails={(b) => { setCartOpen(false); setSelected(b); }}
+          onRemove={removeFromCart}
+          onClear={clearCart}
+          onCheckout={checkoutCart}
         />
       )}
 

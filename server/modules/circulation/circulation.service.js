@@ -222,10 +222,11 @@ export async function returnLoan(loanId, actorUserId) {
     }
 
     // 3. Check if there are pending reservations for this book
+    // Only a waiter that does not already have a pickup copy can be served.
     const [nextRes] = await conn.query(
       `SELECT id, member_id
        FROM reservations
-       WHERE book_id = ? AND status = 'pending'
+       WHERE book_id = ? AND status = 'pending' AND copy_id IS NULL
        ORDER BY queue_position ASC LIMIT 1 FOR UPDATE`,
       [loan.book_id]
     );
@@ -237,9 +238,10 @@ export async function returnLoan(loanId, actorUserId) {
       const expiryHours = await getPolicy('reservation_expiry_hours', 48);
       await conn.query(
         `UPDATE reservations
-         SET expires_at = DATE_ADD(NOW(), INTERVAL ? HOUR)
+         SET expires_at = DATE_ADD(NOW(), INTERVAL ? HOUR),
+             copy_id = COALESCE(copy_id, ?)
          WHERE id = ?`,
-        [expiryHours, nextRes[0].id]
+        [expiryHours, loan.copy_id, nextRes[0].id]
       );
     }
 
@@ -346,9 +348,16 @@ export async function renewLoan(loanId, actorUserId) {
 }
 
 /**
- * Place a reservation on a book
+ * Place a reservation on a book.
+ *
+ * - Default behaviour (allowAvailable = false): only books whose copies are
+ *   all checked out can be reserved; the member joins the wait queue.
+ * - Pickup mode (allowAvailable = true): if a copy is on the shelf it is
+ *   locked and marked `reserved`, and the reservation is linked to it so the
+ *   copy can be released again on cancellation. Used by the borrowing cart
+ *   and the AI agent.
  */
-export async function placeReservation({ bookId, memberId }, actorUserId) {
+export async function placeReservation({ bookId, memberId, allowAvailable = false }, actorUserId) {
   return await withTransaction(async (conn) => {
     // Check member
     const [member] = await conn.query(
@@ -359,18 +368,6 @@ export async function placeReservation({ bookId, memberId }, actorUserId) {
       const err = new Error('Member account is not active.');
       err.status = 403;
       err.code = 'MEMBER_NOT_ACTIVE';
-      throw err;
-    }
-
-    // Check if copies are available
-    const [availCopies] = await conn.query(
-      "SELECT COUNT(id) AS avail FROM book_copies WHERE book_id = ? AND status = 'available'",
-      [bookId]
-    );
-    if (availCopies[0]?.avail > 0) {
-      const err = new Error('Copies of this book are currently available on the shelf. You do not need to place a hold.');
-      err.status = 400;
-      err.code = 'COPIES_AVAILABLE';
       throw err;
     }
 
@@ -386,6 +383,27 @@ export async function placeReservation({ bookId, memberId }, actorUserId) {
       throw err;
     }
 
+    // Lock an available copy for pickup when allowed
+    const [availCopies] = await conn.query(
+      "SELECT id, shelf_location FROM book_copies WHERE book_id = ? AND status = 'available' ORDER BY id ASC LIMIT 1 FOR UPDATE",
+      [bookId]
+    );
+
+    let copyId = null;
+    let kind = 'queue';
+
+    if (availCopies.length > 0) {
+      if (!allowAvailable) {
+        const err = new Error('Copies of this book are currently available on the shelf. You do not need to place a hold.');
+        err.status = 400;
+        err.code = 'COPIES_AVAILABLE';
+        throw err;
+      }
+      copyId = availCopies[0].id;
+      kind = 'pickup';
+      await conn.query("UPDATE book_copies SET status = 'reserved' WHERE id = ?", [copyId]);
+    }
+
     // Compute queue position
     const [maxQueue] = await conn.query(
       "SELECT COALESCE(MAX(queue_position), 0) AS max_pos FROM reservations WHERE book_id = ? AND status = 'pending'",
@@ -393,10 +411,18 @@ export async function placeReservation({ bookId, memberId }, actorUserId) {
     );
     const nextQueuePos = (maxQueue[0]?.max_pos || 0) + 1;
 
+    // Pickup holds expire after the configured hold window
+    const [holdRows] = await conn.query(
+      "SELECT policy_key, policy_value FROM policies WHERE policy_key IN ('reservation_expiry_hours', 'hold_hours')"
+    );
+    const holdPolicy = holdRows.find((row) => row.policy_key === 'reservation_expiry_hours')
+      || holdRows.find((row) => row.policy_key === 'hold_hours');
+    const holdHours = parseInt(holdPolicy?.policy_value, 10) || 48;
+
     const [resResult] = await conn.query(
-      `INSERT INTO reservations (book_id, member_id, queue_position, status, placed_at)
-       VALUES (?, ?, ?, 'pending', NOW())`,
-      [bookId, memberId, nextQueuePos]
+      `INSERT INTO reservations (book_id, member_id, copy_id, queue_position, status, placed_at, expires_at)
+       VALUES (?, ?, ?, ?, 'pending', NOW(), DATE_ADD(NOW(), INTERVAL ? HOUR))`,
+      [bookId, memberId, copyId, nextQueuePos, holdHours]
     );
 
     const reservationId = resResult.insertId;
@@ -404,12 +430,58 @@ export async function placeReservation({ bookId, memberId }, actorUserId) {
     await recordAuditLog(actorUserId, 'تسجيل حجز كتاب', 'Reservation', reservationId, {
       book_id: bookId,
       member_id: memberId,
-      queue_position: nextQueuePos
+      queue_position: nextQueuePos,
+      kind,
+      copy_id: copyId
     });
 
     const [created] = await conn.query('SELECT * FROM reservations WHERE id = ?', [reservationId]);
-    return created[0];
+    return { ...created[0], kind, copy_id: copyId, hold_hours: holdHours };
   });
+}
+
+/**
+ * Checkout a whole borrowing cart: place a pickup hold when a copy is on the
+ * shelf, otherwise join the wait queue. Failures are isolated per book.
+ */
+export async function checkoutCart({ bookIds, memberId }, actorUserId) {
+  const uniqueIds = [...new Set((Array.isArray(bookIds) ? bookIds : [])
+    .map((id) => parseInt(id, 10))
+    .filter((id) => Number.isInteger(id) && id > 0))]
+    .slice(0, 10);
+
+  if (uniqueIds.length === 0) {
+    const err = new Error('At least one book is required to checkout.');
+    err.status = 400;
+    err.code = 'EMPTY_CART';
+    throw err;
+  }
+
+  const results = [];
+
+  for (const bookId of uniqueIds) {
+    try {
+      const reservation = await placeReservation(
+        { bookId, memberId, allowAvailable: true },
+        actorUserId
+      );
+      results.push({ bookId, ok: true, kind: reservation.kind, reservation });
+    } catch (err) {
+      results.push({
+        bookId,
+        ok: false,
+        code: err.code || 'CHECKOUT_FAILED',
+        message: err.message,
+        status: err.status || 500
+      });
+    }
+  }
+
+  return {
+    results,
+    placed: results.filter((r) => r.ok).length,
+    failed: results.filter((r) => !r.ok).length
+  };
 }
 
 /**
@@ -435,7 +507,7 @@ export async function listReservations({ bookId, memberId, status }) {
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
   return await query(
-    `SELECT r.id, r.book_id, r.member_id, r.queue_position, r.status, r.placed_at, r.expires_at,
+    `SELECT r.id, r.book_id, r.member_id, r.copy_id, r.queue_position, r.status, r.placed_at, r.expires_at,
             b.title AS book_title, b.isbn, u.full_name AS member_name, m.member_code
      FROM reservations r
      JOIN books b ON r.book_id = b.id
@@ -462,6 +534,14 @@ export async function cancelReservation(reservationId, actorUserId) {
 
     const reservation = res[0];
     await conn.query("UPDATE reservations SET status = 'cancelled' WHERE id = ?", [reservationId]);
+
+    // Release the copy held for pickup, if any
+    if (reservation.copy_id) {
+      await conn.query(
+        "UPDATE book_copies SET status = 'available' WHERE id = ? AND status = 'reserved'",
+        [reservation.copy_id]
+      );
+    }
 
     // Recalculate queue positions for other waiting members
     await conn.query(

@@ -31,6 +31,7 @@ export const env = {
     provider: process.env.AI_PROVIDER || 'gemini',
     model: process.env.AI_MODEL || 'gemini-1.5-flash',
     apiKey: process.env.AI_API_KEY || '',
+    apiBase: process.env.AI_API_BASE || 'https://generativelanguage.googleapis.com/v1beta',
     timeoutMs: parseInt(process.env.AI_TIMEOUT_MS || '12000', 10),
     maxInputChars: parseInt(process.env.AI_MAX_INPUT_CHARS || '2000', 10)
   }

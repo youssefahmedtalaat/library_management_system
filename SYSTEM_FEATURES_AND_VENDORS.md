@@ -66,8 +66,8 @@ The platform is designed around strict separation between **bibliographic titles
 
 | Service / Provider | Model / API | Implementation Location | Purpose & Capabilities |
 | :--- | :--- | :--- | :--- |
-| **Google Gemini API** | `gemini-1.5-flash` | `server/modules/ai/ai.service.js` | Generative AI assistant providing natural-language book recommendations, semantic catalog searches, and library policy inquiries. |
-| **Heuristic Fallback Engine** | Local Node.js Logic | `server/modules/ai/ai.service.js` | Zero-dependency local keyword matcher that provides instant, reliable recommendations if the external API key is absent or offline. |
+| **Google Gemini API** | `gemini-1.5-flash` | `server/modules/ai/agent.service.js` + `agent.tools.js` | Function-calling agent that searches the catalog, edits the borrowing cart, places/cancels holds, reads the member's account, and navigates the site. |
+| **Deterministic Agent Fallback** | Local Node.js Logic | `server/modules/ai/agent.local.js` | Zero-dependency bilingual intent engine that executes the same tools when the external API key is absent, offline, or failing. |
 
 ---
 
@@ -81,6 +81,7 @@ The system implements strict **Role-Based Access Control (RBAC)** across three d
 | **Read Book Details & Shelf Locations** | ✅ | ✅ | ✅ |
 | **Submit Star Rating & Written Review** | ✅ (Logged in) | ✅ | ✅ |
 | **AI Discovery Assistant Drawer** | ✅ | ✅ | ✅ |
+| **Borrowing Cart & Pickup Checkout** | ✅ (logged in) | ✅ (logged in) | ✅ (logged in) |
 | **Place Hold / Join Waitlist Queue** | ✅ | ✅ | ✅ |
 | **Self-Service Online Loan Renewal** | ✅ | ❌ (Staff override) | ❌ |
 | **View Personal Loans, Fines & Standing** | ✅ | ❌ | ❌ |
@@ -143,16 +144,14 @@ The system implements strict **Role-Based Access Control (RBAC)** across three d
 
 ---
 
-### 4.5 AI Discovery Librarian Drawer
-- **Slide-Over Interactive Drawer**: Seamless sliding drawer accessible globally from public and staff views.
-- **Bilingual Conversations**: Native support for Arabic and English prompts.
-- **Curated Prompt Shortcuts**:
-  - *"قصة غموض قصيرة للمبتدئين"* (Mystery fiction for beginners)
-  - *"أفضل مراجع الذكاء الاصطناعي"* (Top AI & CS reference books)
-  - *"روايات تاريخية عربية"* (Arabic historical literature)
-  - *"ما هي سياسة التجديد والإعارة؟"* (Lending & renewal rules inquiry)
-- **Direct Catalog Match Cards**: Embeds interactive book recommendation cards into chat bubbles with "View" and "Hold" buttons.
-- **Privacy Assurance**: Queries are processed without storing member identities in AI event logs.
+### 4.5 Agentic AI Librarian + Borrowing Cart
+- **Tool-Calling Agent**: The assistant executes catalog, cart, hold, account and navigation tools instead of only replying with text. Gemini function-calling is used when a key is configured; a deterministic bilingual engine covers offline/keyless deployments.
+- **Borrowing Cart Drawer**: A global cart button with a live badge opens a slide-over drawer where members review books, see availability/shelf location, remove items, or checkout.
+- **Real Pickup Holds**: Checking out the cart reserves an available physical copy for pickup (`reserved`) or joins the title's wait queue when every copy is checked out. Cancelling a pickup hold releases the copy back to the shelf.
+- **Conversational Actions**: *"أضف الأول إلى السلة"*, *"احجز كل السلة"*, *"ألغِ حجز ثلاثية غرناطة"*, *"اعرض إعاراتي"*, *"افتح سلة الاستعارة"*.
+- **Context-Aware History**: The client sends the cart, the last catalog results and recent turns so follow-up commands resolve correctly.
+- **Permission Boundaries**: Holds/cancellations/account data require a signed-in active member; the agent cannot run SQL, manage staff accounts, or change policies.
+- **Privacy Assurance**: Queries are processed without storing user query text in AI event logs.
 
 ---
 
