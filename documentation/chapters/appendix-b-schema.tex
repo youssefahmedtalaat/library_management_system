@@ -1,0 +1,205 @@
+% ============================================================================
+%  Appendix B — Database Schema
+% ============================================================================
+\chapter{Database Schema}
+\label{app:schema}
+
+This appendix documents the MySQL schema that underpins the system. All tables
+use the InnoDB engine with the \code{utf8mb4} charset and
+\code{utf8mb4\_unicode\_ci} collation, which is required to store Arabic text
+faithfully. Foreign keys are declared with explicit cascade or restrict rules
+chosen to protect referential integrity. The tables are grouped below by
+domain, with the most important columns shown.
+
+\section{Identity and Membership}
+\label{app:schema-identity}
+
+\subsection*{\texttt{users}}
+\begin{center}
+\small
+\begin{tabular}{@{}l l p{7.6cm}@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}Column} & \textbf{\color{primary}Type} & \textbf{\color{primary}Notes}\\
+\midrule
+id            & INT PK AI      & Primary key.\\
+full\_name    & VARCHAR(150)   & Display name.\\
+email         & VARCHAR(191)   & \code{UNIQUE}; indexed.\\
+password\_hash& VARCHAR(255)   & BCrypt hash (never plain text).\\
+role          & ENUM           & \code{member}, \code{librarian}, \code{admin}.\\
+status        & ENUM           & \code{active}, \code{suspended}, \code{pending}.\\
+created\_at / updated\_at & TIMESTAMP & Audit timestamps.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection*{\texttt{members}}
+\begin{center}
+\small
+\begin{tabular}{@{}l l p{7.6cm}@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}Column} & \textbf{\color{primary}Type} & \textbf{\color{primary}Notes}\\
+\midrule
+id                & INT PK AI   & Primary key.\\
+user\_id          & INT FK UNIQUE & References \code{users(id)} \code{ON DELETE CASCADE}.\\
+member\_code      & VARCHAR(50) & \code{UNIQUE}; format \code{MEM-2026-XXXX}.\\
+phone             & VARCHAR(50) & Optional contact.\\
+membership\_status& ENUM        & \code{active}, \code{expired}, \code{suspended}.\\
+max\_allowed\_loans& INT        & Per-member borrowing quota.\\
+joined\_at        & TIMESTAMP   & Membership start.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Bibliographic Catalogue}
+\label{app:schema-catalog}
+
+\subsection*{\texttt{books}}
+\begin{center}
+\small
+\begin{tabular}{@{}l l p{7.6cm}@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}Column} & \textbf{\color{primary}Type} & \textbf{\color{primary}Notes}\\
+\midrule
+id              & INT PK AI    & Primary key.\\
+isbn            & VARCHAR(30)  & \code{UNIQUE}; indexed.\\
+title           & VARCHAR(255) & Indexed.\\
+publication\_year & INT        & Year of publication.\\
+language        & VARCHAR(30)  & e.g.\ \ar{العربية}, English.\\
+description     & TEXT         & Catalogue abstract.\\
+cover\_url      & TEXT         & Cover image URL.\\
+rating          & DECIMAL(3,2) & Cached average rating.\\
+ratings\_count  & INT          & Cached number of ratings.\\
+status          & ENUM         & \code{active}, \code{archived}.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection*{\texttt{authors}, \texttt{categories}, \texttt{book\_authors}, \texttt{book\_categories}}
+\begin{center}
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.9cm} >{\raggedright\arraybackslash}p{4.5cm} >{\raggedright\arraybackslash}p{6.1cm}@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}Table} & \textbf{\color{primary}Key columns} & \textbf{\color{primary}Purpose}\\
+\midrule
+authors          & id, name, bio            & Author records.\\
+categories       & id, name (UNIQUE), description & Category taxonomy.\\
+book\_authors    & (book\_id, author\_id) PK & Many-to-many: books $\leftrightarrow$ authors.\\
+book\_categories & (book\_id, category\_id) PK & Many-to-many: books $\leftrightarrow$ categories.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection*{\texttt{book\_copies}}
+\begin{center}
+\small
+\begin{tabular}{@{}l l p{7.6cm}@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}Column} & \textbf{\color{primary}Type} & \textbf{\color{primary}Notes}\\
+\midrule
+id            & INT PK AI     & Primary key.\\
+book\_id      & INT FK        & References \code{books(id)} \code{ON DELETE RESTRICT}.\\
+barcode       & VARCHAR(64)   & \code{UNIQUE}; format \code{BC-XXX-XX}.\\
+status        & ENUM          & \code{available}, \code{borrowed}, \code{reserved}, \code{maintenance}.\\
+shelf\_location & VARCHAR(100) & Physical shelf coordinate.\\
+condition\_note & VARCHAR(150) & Condition remark.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Circulation}
+\label{app:schema-circulation}
+
+\subsection*{\texttt{loans}}
+\begin{center}
+\small
+\begin{tabular}{@{}l l p{7.6cm}@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}Column} & \textbf{\color{primary}Type} & \textbf{\color{primary}Notes}\\
+\midrule
+id            & INT PK AI  & Primary key.\\
+copy\_id      & INT FK     & References \code{book\_copies(id)} \code{ON DELETE RESTRICT}.\\
+member\_id    & INT FK     & References \code{members(id)} \code{ON DELETE RESTRICT}.\\
+issued\_by    & INT FK     & References \code{users(id)} (the staff member).\\
+issued\_at / due\_at / returned\_at & TIMESTAMP & Loan timeline.\\
+renewal\_count& INT        & Number of renewals so far.\\
+status        & ENUM       & \code{active}, \code{returned}, \code{overdue}.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection*{\texttt{reservations}}
+\begin{center}
+\small
+\begin{tabular}{@{}l l p{7.6cm}@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}Column} & \textbf{\color{primary}Type} & \textbf{\color{primary}Notes}\\
+\midrule
+id            & INT PK AI   & Primary key.\\
+book\_id      & INT FK      & References \code{books(id)} \code{ON DELETE CASCADE}.\\
+member\_id    & INT FK      & References \code{members(id)} \code{ON DELETE CASCADE}.\\
+copy\_id      & INT FK NULL & Copy held for pickup, when applicable.\\
+queue\_position& INT        & Explicit position in the wait queue.\\
+status        & ENUM        & \code{pending}, \code{fulfilled}, \code{cancelled}, \code{expired}.\\
+placed\_at / expires\_at & TIMESTAMP & Hold timeline and pickup window.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection*{\texttt{fines}}
+\begin{center}
+\small
+\begin{tabular}{@{}l l p{7.6cm}@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}Column} & \textbf{\color{primary}Type} & \textbf{\color{primary}Notes}\\
+\midrule
+id          & INT PK AI    & Primary key.\\
+loan\_id    & INT FK       & References \code{loans(id)} \code{ON DELETE RESTRICT}.\\
+amount      & DECIMAL(10,2)& Fine amount.\\
+currency    & VARCHAR(10)  & Default \code{'EGP'}.\\
+status      & ENUM         & \code{unpaid}, \code{paid}, \code{waived}.\\
+assessed\_at / settled\_at & TIMESTAMP & Assessment and settlement.\\
+settled\_by & INT FK NULL  & References \code{users(id)} \code{ON DELETE SET NULL}.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Reviews, Policy and Audit}
+\label{app:schema-meta}
+
+\subsection*{\texttt{book\_ratings}}
+\begin{center}
+\small
+\begin{tabular}{@{}l l p{7.6cm}@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}Column} & \textbf{\color{primary}Type} & \textbf{\color{primary}Notes}\\
+\midrule
+id        & INT PK AI & Primary key.\\
+book\_id  & INT FK    & References \code{books(id)} \code{ON DELETE CASCADE}.\\
+user\_id  & INT FK    & References \code{users(id)} \code{ON DELETE CASCADE}.\\
+rating    & TINYINT   & \code{CHECK} between 1 and 5.\\
+review    & TEXT      & Optional written critique.\\
+\multicolumn{3}{@{}l}{\emph{Unique key} \code{(book\_id, user\_id)} --- one rating per member per title.}\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection*{\texttt{policies}, \texttt{audit\_logs}, \texttt{ai\_usage\_events}}
+\begin{center}
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.9cm} >{\raggedright\arraybackslash}p{4.5cm} >{\raggedright\arraybackslash}p{6.1cm}@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}Table} & \textbf{\color{primary}Key columns} & \textbf{\color{primary}Purpose}\\
+\midrule
+policies        & policy\_key (UNIQUE), policy\_value & Configurable circulation rules (key--value).\\
+audit\_logs     & actor\_user\_id, action, entity\_type, entity\_id, details (JSON), created\_at & Append-only journal of sensitive actions.\\
+ai\_usage\_events & user\_id, request\_id, outcome, model, latency\_ms & Privacy-preserving AI metrics (no query text).\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{keybox}[Seeded configuration]
+The \code{policies} table is seeded with sensible defaults: a maximum of three
+concurrent loans, a fourteen-day loan period, up to two renewals, a five-EGP
+daily fine, a forty-eight-hour hold window, and the AI librarian enabled. These
+values are editable live from the administrator suite without a restart.
+\end{keybox}

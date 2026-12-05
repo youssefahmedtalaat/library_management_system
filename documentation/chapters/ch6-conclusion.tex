@@ -1,0 +1,128 @@
+% ============================================================================
+%  Chapter 6 — Conclusions and Future Work
+% ============================================================================
+\chapter{Conclusions and Future Work}
+\label{ch:conclusion}
+
+\section{Conclusions}
+\label{sec:conclusions}
+
+This project set out to demonstrate that a complete, trustworthy library
+management platform could be designed and built from first principles by a
+student team --- not as a mock-up that merely looks the part, but as a working
+system with real attention to the difficult problems of data integrity,
+concurrency, security, and the responsible use of artificial intelligence. The
+Smart Library Management System (LMS 2026) is the result, and we believe it
+meets that bar.
+
+The system delivers a coherent, full-stack solution across three role-scoped
+portals. At its core is a circulation engine that treats borrowing as a
+transaction rather than a form submission: every checkout and check-in runs
+inside an atomic, locked database transaction, so a physical copy can never be
+issued twice and a fine can never be silently lost. This is the property on
+which every other guarantee rests, and getting it right was the single most
+important technical achievement of the project.
+
+Around that core, the system provides an honest bibliographic catalogue that
+separates the intellectual title from the physical copy, exposes exact shelf
+locations and item-level barcodes, and reports availability truthfully. It
+provides fair, transparent hold queues with explicit positions and pickup
+windows; a financial ledger that assesses and settles overdue fines in Egyptian
+Pounds; a self-service member portal with quota gauges, countdowns, and
+policy-aware renewal; and an administrator suite with staff management, live
+circulation policies, and an immutable audit log.
+
+The most distinctive feature is the \textbf{agentic AI librarian}. By giving a
+language model a fixed vocabulary of real tools and a bounded reasoning loop,
+the assistant moves beyond conversation into action: it searches the live
+catalogue, edits a borrowing cart, places and cancels holds, reads a member's
+own account, and navigates the site on the user's behalf. Crucially, the design
+does not depend on the model being available. A deterministic bilingual fallback
+engine executes the same tools when the external API is absent or failing, so
+the assistant degrades in fluency but never in capability. The whole feature is
+bounded by the same role permissions that govern a human user and is designed to
+respect privacy by never persisting what readers ask.
+
+Finally, the system is a pleasure to use. It is Arabic-first and fully bilingual,
+correctly mirrored between right-to-left and left-to-right layouts, themeable in
+light and dark modes, and responsive from desktop to mobile --- all governed by a
+small, semantic design-token layer. Software that is correct but unpleasant to
+use fails its users just as surely as software that is pleasant but wrong; this
+project tried to be both correct and pleasant.
+
+\section{Lessons Learned}
+\label{sec:lessons}
+
+Beyond the artefact, the project taught us several lessons worth recording.
+
+\begin{itemize}
+  \item \textbf{Integrity is a design property, not a bug-fix.} The decision to
+        model copies separately from titles, to declare foreign keys with
+        explicit cascade rules, and to run lending inside locked transactions
+        was made early, and it paid for itself many times over. Retrofitting
+        these guarantees later would have been far harder.
+  \item \textbf{Policies belong in data, not in code.} Externalising the loan
+        duration, renewal cap, fines, and hold window into a \code{policies}
+        table turned a developer task into an administrator setting, and made the
+        AI assistant able to answer policy questions accurately from the same
+        source of truth.
+  \item \textbf{Never trust the client, and never trust the model.} Both the
+        interface and the AI assistant are conveniences layered on top of
+        server-side enforcement. The server is the boundary, and treating the
+        language model as an untrusted actor is what makes it safe to ship.
+  \item \textbf{Design for the absence of services.} The dual-engine AI design
+        was born from a practical worry --- what if the demo runs offline? ---
+        and became one of the system's strongest features. Building for graceful
+        degradation is a discipline, not a fallback.
+  \item \textbf{Agile is about ordering risk, not just speed.} The sprints were
+        sequenced so that the riskiest, most foundational work --- transactions,
+        schema, auth --- came first. Everything else was built on a base we could
+        trust.
+\end{itemize}
+
+\section{Future Work}
+\label{sec:future-work}
+
+The system is complete for its scope, but a library platform is never truly
+finished. The following directions represent the most valuable next steps, in
+rough order of impact.
+
+\begin{enumerate}
+  \item \textbf{Notifications and email.} Today a returned copy notifies the next
+        member within the interface. Wiring in email or SMS reminders --- for
+        due-soon loans, available holds, and overdue items --- would reduce
+        overdues and improve the reader experience.
+  \item \textbf{Advanced analytics.} The dashboards show operational KPIs, but a
+        richer analytics layer --- circulation trends over time, popular titles,
+        cohort retention, and fine-collection rates --- would give administrators
+        genuine decision support.
+  \item \textbf{Barcode and QR scanning.} The circulation desk accepts typed
+        barcodes. Integrating a camera-based scanner would speed up real front
+        desks and reduce data-entry error.
+  \item \textbf{Federated search and richer metadata.} Pulling metadata from
+        external sources (for example, an ISBN lookup against a bibliographic
+        service) during title creation would reduce cataloguing effort and
+        improve consistency.
+  \item \textbf{Expanded AI capabilities.} The tool vocabulary can grow safely:
+        suggesting titles based on reading history, summarising reviews,
+        answering questions about a member's standing, and generating catalogue
+        descriptions --- all within the same permission and privacy boundaries.
+  \item \textbf{Multi-branch support.} The data model would extend naturally to
+        multiple library branches with per-branch inventory and transfer
+        requests, turning the system into a true institutional platform.
+  \item \textbf{Accessibility and localisation.} A formal accessibility audit
+        (WCAG conformance) and additional languages beyond Arabic and English
+        would broaden the system's reach.
+  \item \textbf{Deployment and operations.} Packaging the application in
+        containers, adding CI checks (lint, schema validation, smoke tests), and
+        providing a deployment guide would make the system easier to run in
+        production.
+\end{enumerate}
+
+\begin{keybox}[A closing thought]
+The most valuable thing this project built is not any single screen. It is a
+\emph{way of thinking} about library software: that a book is not one thing but
+two --- an idea and an object --- and that respecting the difference between
+them is what makes a library system trustworthy. Everything else follows from
+that.
+\end{keybox}

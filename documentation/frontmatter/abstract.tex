@@ -1,0 +1,57 @@
+% ============================================================================
+%  Abstract
+% ============================================================================
+\chapter*{Abstract}
+\addcontentsline{toc}{chapter}{Abstract}
+\markboth{Abstract}{Abstract}
+
+\vspace{0.4cm}
+
+\noindent
+Academic and institutional libraries continue to operate on fragmented,
+largely manual workflows: paper ledgers for borrowing, spreadsheets for
+inventory, and ad-hoc procedures for reservations and overdue penalties. These
+practices produce duplicated records, lost physical copies, inconsistent
+policies, and a poor experience for both patrons and staff. At the same time,
+modern users expect instant search, transparency over availability, and
+intelligent assistance. This project addresses that gap by designing and
+building the \textbf{Smart Library Management System (LMS 2026)}: a complete,
+production-grade web platform for the day-to-day circulation and bibliographic
+management of a physical book collection.
+
+The system is built around a deliberate architectural principle: the strict
+separation of the \emph{bibliographic title} --- the abstract catalogue record
+describing a work --- from the \emph{physical copy} --- an individually
+barcode-tagged printed item with its own shelf location and circulation state.
+Every loan, reservation, and fine in the system is tracked at the level of the
+physical copy, which makes inventory accurate by construction. Lending
+operations run inside atomic, ACID-compliant database transactions, so that a
+checkout can never double-issue a copy and a check-in can never lose an
+outstanding fine.
+
+The platform implements three role-scoped portals governed by Role-Based Access
+Control: a public discovery catalogue and self-service \emph{Member} portal, an
+operational \emph{Librarian} console (circulation desk, catalogue management,
+reservation queues, and the overdues and fines ledger), and an
+\emph{Administrator} suite (staff accounts, circulation policies, and an
+immutable audit log). A distinguishing feature is an \textbf{agentic AI
+Librarian}. Rather than a passive chatbot, it invokes real tools --- searching
+the live catalogue, editing a borrowing cart, placing and cancelling holds,
+reading a member's loans and fines, and navigating the site --- driven by
+Google Gemini function-calling, with a deterministic bilingual fallback engine
+that keeps the assistant fully functional offline and without an API key.
+
+The front end is a single-page application built with React~19 and Vite; the
+back end is a modular REST API built with Node.js, Express, and MySQL (InnoDB).
+The interface is Arabic-first, fully right-to-left, bilingual (Arabic and
+English), themeable in light and dark modes, and responsive across desktop,
+tablet, and mobile viewports. This report documents the motivation, tools,
+methodology, requirements, design, implementation, and evaluation of the
+system, and closes with conclusions and recommended future work.
+
+\vspace{0.6cm}
+\noindent
+\textbf{Keywords:} \emph{library management system; circulation; bibliographic
+catalogue; ACID transactions; role-based access control; agentic AI; function
+calling; large language models; full-stack web development; React; Express;
+MySQL; bilingual RTL interfaces.}

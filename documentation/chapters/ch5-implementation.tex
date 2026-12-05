@@ -1,0 +1,332 @@
+% ============================================================================
+%  Chapter 5 — Implementation and Features
+% ============================================================================
+\chapter{Implementation and Features}
+\label{ch:implementation}
+
+\section{Introduction}
+\label{sec:impl-intro}
+
+This chapter walks through the implemented system feature by feature, using
+screenshots of the working application as evidence. Each section follows the same
+pattern: it states what the feature is for, shows what it looks like, and then
+explains how it was built --- the flows, the screens, and the underlying logic.
+The screenshots are taken from the running system with its seeded demo data, so
+what is shown is exactly what a reader would see after launching the project.
+
+Before the features, two implementation decisions deserve to be described because
+they shape every screen that follows: the auto-starting development backend and
+the role-aware interface shell.
+
+\section{Development Orchestration}
+\label{sec:dev-orchestration}
+
+\subsection{Auto-Starting Backend}
+A common source of friction in full-stack projects is the requirement to start
+two servers in two terminals in the right order. To eliminate this, the project
+adds a small Vite plugin, \code{autoBackendPlugin}, to the development
+configuration. When the Vite server boots, the plugin probes port~5001. If the
+Express API is already listening, it reports so and does nothing; if not, it
+spawns \code{node server/index.js} as a child process and wires up cleanup on exit
+and signals. The developer runs a single command --- \code{npm run dev} --- and
+the whole system comes up. The same plugin configures Vite's proxy so that
+\code{/api} requests reach the backend transparently.
+
+\subsection{Self-Initialising Database}
+The backend is equally forgiving on first run. On startup it checks the database
+connection; if MySQL is not yet initialised, it runs the schema and seed scripts
+automatically, and it applies lightweight migrations to keep older databases in
+step with the current schema. This means a fresh clone of the repository can be
+brought to a working, populated state without a separate manual database step.
+
+\section{Authentication and Access Control}
+\label{sec:impl-auth}
+
+\subsection{Login and Registration}
+Authentication is presented as a focused modal overlay with two tabs: a
+\emph{Sign In} tab for existing users and a \emph{Create Member Account} tab for
+new members. The overlay dims the catalogue behind it, keeping the user in
+context. For convenience during demonstration, the login tab also offers three
+demo cards --- Member, Librarian, and Administrator --- which populate the seeded
+credentials and sign in for real against the backend. When the backend is
+unreachable, the demo cards fall back to a clearly-labelled offline session so
+that the interface can still be explored.
+
+\screenshotpair{Authentication modal: sign-in and member registration.}{login}{Sign-in modal with tabbed login, show/hide password, and one-click demo account cards.}{signup}{Member registration tab with password confirmation and validation.}
+
+On the server, login looks up the user by email, verifies the password with
+BCrypt, rejects inactive accounts, and issues a signed JWT. Registration is more
+interesting: it must create two linked records --- a row in \code{users} and a
+linked row in \code{members} with a generated membership code --- and it does so
+inside a single transaction, so a failure cannot leave an orphaned user without
+its membership profile.
+
+\subsection{Route Protection and Role Guards}
+The interface hides actions a role cannot perform, but the real boundary is on
+the server. Each protected route is wrapped with a token verifier and a
+\code{requireRole(...)} guard, so a member attempting a staff operation is
+rejected regardless of what the browser sends. In the interface, an
+unauthorised attempt to reach a staff console is caught and rendered as a clear
+security screen with a redirection option, as shown below.
+
+\screenshot{access_denied}{Role guard: a non-staff user attempting to reach a staff console is shown an access-denied screen.}
+
+\section{Public Discovery and the Catalogue}
+\label{sec:impl-catalogue}
+
+The public catalogue is the front door of the library. It presents the
+collection as a responsive grid of book cards, each communicating the
+bibliographic essentials and --- critically --- the live physical availability of
+the title.
+
+\screenshot{catalog_home}{Public catalogue: AI discovery banner, live search and filters, book cards with availability meters and shelf locations.}
+
+\subsection{Live Search and Filtering}
+Search is instant and matches across title (Arabic and English), author, ISBN,
+and category. Two filters refine the result set: a category selector drawn from
+the taxonomy, and an availability filter that separates titles with copies on
+the shelf from those with an active waitlist. Every card shows the availability
+meter (available copies over total copies) and the exact shelf location, so a
+reader knows not only \emph{whether} a book is in but \emph{where} to find it.
+
+\screenshotpair{Catalogue search and availability filtering.}{catalog_search}{Live search narrowing the catalogue to a single match.}{catalog_filter}{Availability filter isolating titles with a waitlist.}
+
+\subsection{Book Details, Copies, and Reviews}
+Opening a card reveals the deep bibliographic record: cover, publication year,
+ISBN, language, and shelf location, together with the inventory of physical
+copies. Each copy is listed with its barcode and current status, which is the
+item-level truth the whole system is built on. The same modal hosts reviews ---
+an average rating, a five-to-one star distribution, and reader comments --- and
+lets a signed-in member submit their own rating and review.
+
+\screenshotpair{Book details and reader reviews.}{book_details}{Book detail modal with the physical-copy inventory, barcodes and shelf location.}{ratings}{Rating histogram and review submission.}
+
+\section{The Member Self-Service Portal}
+\label{sec:impl-member}
+
+Signed-in members get a dedicated portal at \code{/my-loans} that answers the
+questions staff are otherwise asked all day. It shows a membership card with the
+unique member code, a borrowing-quota gauge (for example, two of three allowed
+books), and a financial-standing indicator that confirms a clean record or
+surfaces outstanding fines. Active loans appear as cards with a live countdown
+to the due date and a one-click \emph{Renew} button that is enabled or disabled
+according to policy. Below them, active holds show their queue position and can
+be cancelled.
+
+\screenshot{member_portal}{Member self-service portal: quota gauge, due-date countdowns, one-click renewal, and hold queue positions.}
+
+The renewal logic is the clearest example of policy enforced in code: a renewal
+is refused if the loan is already overdue, if the member has already renewed the
+maximum number of times, or if another member is waiting in the hold queue. The
+button reflects these rules so members understand \emph{why} an action is
+unavailable rather than merely finding it disabled.
+
+\section{The Librarian Console}
+\label{sec:impl-librarian}
+
+\subsection{Operational Dashboard}
+The librarian console is the operational command centre. It opens on a dashboard
+that surfaces four KPIs --- catalogue size, active circulation, hold queues, and
+overdue claims (with the uncollected fine total in EGP) --- alongside a recent
+activity timeline, a weekly circulation chart, an inventory snapshot, and a quick
+circulation desk that can issue or return a book by barcode without leaving the
+dashboard.
+
+\screenshotpair{Librarian dashboard and staff notifications.}{librarian_dashboard}{Librarian dashboard: KPI cards, quick circulation desk, and recent activity timeline.}{notifications}{Real-time staff notifications for overdues and new holds.}
+
+\subsection{Circulation Desk and the ACID Engine}
+The dedicated circulation desk at \code{/librarian/circulation} is where the
+hardest engineering lives. Issuing a loan is not a single insert; it is a
+sequence of validations that must all succeed or none must take effect. The
+service wraps the whole operation in one database transaction and performs, in
+order: a member lookup with a row lock, an active-membership check, an
+outstanding-fines check, an active-loans-quota check, and a copy lookup with a
+row lock (\code{SELECT ... FOR UPDATE}). Only then does it mark the copy
+\code{borrowed}, insert the loan, and write an audit entry. Because both the
+member and the copy are locked for the duration, two staff members cannot
+double-issue the same copy even if they act at the same instant.
+
+Returning a copy is symmetric but adds the fine calculation. The system finds the
+active loan, checks whether the due date has passed, computes the days late, and
+assesses a fine in EGP at the configured daily rate --- all inside the same
+transaction that marks the copy available again. If a member is waiting in the
+hold queue, the returning copy is instead marked \code{reserved} for the next
+reader and a pickup window begins.
+
+\screenshotpair{Circulation desk: issuing a loan and returning an overdue copy.}{circulation_issue}{Issuing a loan: member eligibility and copy availability validated before the atomic issue.}{circulation_overdue}{Returning an overdue copy: days late and the assessed EGP fine shown before the atomic check-in.}
+
+\subsection{Catalog Administration}
+Librarians can add new bibliographic titles and provision physical copies from
+the catalog console. When a title is created, the service generates the requested
+number of physical copies, each with a unique sequential barcode and the chosen
+shelf location, and links the author and category records --- creating them on
+the fly if they do not yet exist. Changing a copy's status (available, borrowed,
+reserved, maintenance) is done in place.
+
+\screenshotpair{Catalog administration and title creation.}{catalog_admin}{Catalog administration: title metadata, total versus available copies, and barcode clusters.}{add_book}{Adding a new bibliographic title with initial copy count and shelf coordinate.}
+
+\subsection{Reservations and the Overdues Ledger}
+The reservations module governs the hold queues: it shows each hold's explicit
+queue position, placement time, and expiry, and lets staff notify the next member
+and cancel holds with automatic re-numbering of the queue behind them. The
+overdues module is a dual-tab ledger: one tab lists delinquent active loans with
+days-late counters and the fine each will incur; the other is the financial
+ledger of assessed fines, where staff collect payment and settle a fine in a
+single action.
+
+\screenshotpair{Reservation queues and the overdues and fines ledger.}{reservations}{Reservation and hold queues with explicit queue positions and notification actions.}{overdues_fines}{Overdues and fines ledger: days late, assessed EGP penalties, and one-click settlement.}
+
+\section{The Administrator Suite}
+\label{sec:impl-admin}
+
+\subsection{Staff and Policy Governance}
+The administrator suite is deliberately narrow and powerful. Staff management
+lets an administrator create librarian and cataloger accounts, assign roles, and
+suspend accounts. The policy engine exposes the circulation rules as live,
+editable values --- maximum concurrent loans, standard loan duration, maximum
+renewals, daily fine rate, hold window, and a master switch for the AI librarian
+--- so the library's rules can be changed without a code deployment. Every change
+is written to the audit log.
+
+\screenshotpair{Administrative governance: staff accounts and live policies.}{staff_management}{Staff account management with roles, job titles, and account status.}{policies}{Live circulation policies: quotas, loan duration, renewal cap, fines, and the AI switch.}
+
+\subsection{The Immutable Audit Log}
+The audit log is an append-only record of sensitive actions --- issuing and
+returning loans, settling fines, changing policies, adding books. Each entry
+records the actor, their role, the action, the target entity, and a timestamp,
+and supports live search and filtering. The application has no update or delete
+path for audit entries, which is what makes it a trustworthy record rather than
+just another table.
+
+\screenshot{audit_log}{Administrator audit log: a chronological, filterable journal of sensitive actions.}
+
+\section{The Agentic AI Librarian}
+\label{sec:impl-ai}
+
+\subsection{An Agent, Not a Chatbot}
+The AI librarian is the project's most distinctive feature, and the distinction
+that matters is that it is an \emph{agent}. A chatbot answers questions; this
+assistant \emph{acts}. It is given a fixed vocabulary of tools --- search the
+catalogue, get a book's details, read the policies, read the member's account,
+get/add/remove from the cart, place a hold, cancel a hold, navigate, and open a
+book --- and it decides, in a bounded reasoning loop, which tools to call to
+fulfil the user's request. The user can say ``add the first one to the cart''
+after a search and the assistant resolves ``the first one'' against the recent
+results, or ``hold my whole cart'' and the assistant places a hold on every
+book in the cart. The side-over drawer shows the conversation, the recommended
+titles, and quick prompt pills.
+
+\screenshotpair{The agentic AI librarian.}{ai_assistant}{AI librarian drawer: a conversational request producing tool-backed recommendations.}{ai_assistant2}{Prompt suggestions and follow-up actions that resolve against live context.}
+
+\subsection{The Dual-Engine Architecture}
+The assistant runs on one of two engines. When a Gemini API key is configured,
+the \code{agent.service.js} module runs a function-calling loop: it sends the
+conversation and the tool declarations to Gemini, receives a set of tool calls,
+executes them against the live database, feeds the results back, and repeats
+until the model produces a final answer (bounded to four rounds). When there is
+no key --- or the remote call fails --- the system falls back to a deterministic,
+bilingual engine in \code{agent.local.js} that recognises intents and executes
+\emph{the same tools}. The assistant therefore never has an ``offline mode'' in
+which it is broken; it degrades in eloquence, not in capability.
+
+\begin{amberbox}[Why a deterministic fallback matters]
+An AI feature that only works when a paid external API is reachable is fragile in
+exactly the conditions a graduation project is evaluated in: a marker's machine,
+possibly offline, possibly without a key. The local engine guarantees the
+demonstration is never a blank screen, and it also acts as a safety net if the
+provider rate-limits or errors mid-session.
+\end{amberbox}
+
+\subsection{Context, Permissions, and Privacy}
+Two design choices keep the assistant trustworthy. First, \textbf{context is
+explicit}. The client sends the current cart and the most recent catalogue
+results with each message, and the server refreshes the availability of cart
+items before reasoning about them, so the agent never acts on stale data.
+Second, \textbf{permissions are enforced}. Any tool that touches a member's
+account or places a hold checks for a signed-in active member and returns
+\code{AUTH_REQUIRED} otherwise; the assistant is then instructed to ask the user
+to sign in and is explicitly forbidden from claiming a false success. On privacy,
+the system logs only aggregate performance (latency, model, outcome) in
+\code{ai\_usage\_events} and never the text of the user's questions.
+
+\section{Internationalization, Theming and Responsiveness}
+\label{sec:impl-i18n}
+
+The interface is Arabic-first and fully bilingual. A single language toggle
+flips the entire layout between right-to-left (Arabic, set in Cairo) and
+left-to-right (English, set in Plus Jakarta Sans), mirroring navigation,
+sidebars, and typography. The same toggle-independent token layer drives a calm
+light theme and a low-light ``midnight slate'' dark theme, and the layout adapts
+from desktop to tablet to a mobile single-column feed in which the staff sidebar
+becomes a slide-over drawer.
+
+\begin{figure}[H]
+\centering
+\setlength{\fboxsep}{1pt}%
+\begin{subfigure}{0.472\linewidth}\centering
+  \fbox{\includegraphics[width=\linewidth]{figures/rtl_catalog}}\caption{Arabic RTL catalogue.}
+\end{subfigure}\hfill
+\begin{subfigure}{0.472\linewidth}\centering
+  \fbox{\includegraphics[width=\linewidth]{figures/rtl_dashboard}}\caption{Arabic RTL dashboard.}
+\end{subfigure}\\[4pt]
+\begin{subfigure}{0.472\linewidth}\centering
+  \fbox{\includegraphics[width=\linewidth]{figures/dark_catalog}}\caption{Dark-mode catalogue.}
+\end{subfigure}\hfill
+\begin{subfigure}{0.472\linewidth}\centering
+  \fbox{\includegraphics[width=\linewidth]{figures/dark_dashboard}}\caption{Dark-mode dashboard.}
+\end{subfigure}
+\caption{Right-to-left Arabic rendering and the dark theme across public and staff views.}
+\label{fig:i18n}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\setlength{\fboxsep}{1pt}%
+\begin{subfigure}{0.42\linewidth}\centering
+  \fbox{\includegraphics[width=\linewidth,height=11cm,keepaspectratio]{figures/mobile_catalog}}\caption{Mobile catalogue.}
+\end{subfigure}\hfill
+\begin{subfigure}{0.42\linewidth}\centering
+  \fbox{\includegraphics[width=\linewidth,height=11cm,keepaspectratio]{figures/mobile_dashboard}}\caption{Mobile dashboard.}
+\end{subfigure}
+\caption{Responsive mobile viewports: stacked cards and a collapsible filter drawer.}
+\label{fig:mobile}
+\end{figure}
+
+\section{Summary of Implemented Features}
+\label{sec:impl-summary}
+
+Table~\ref{tab:features} consolidates the delivered features against the
+requirement identifiers introduced in Chapter~\ref{ch:methodology}, so that every
+functional requirement can be traced to a concrete, demonstrated capability.
+
+\begin{table}[H]
+\centering
+\caption{Feature traceability: delivered capabilities and their requirements.}
+\label{tab:features}
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{4.4cm} X >{\raggedright\arraybackslash}p{1.7cm}@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}Feature} & \textbf{\color{primary}What was delivered} & \textbf{\color{primary}Req.}\\
+\midrule
+Catalogue \& discovery & Live bilingual search, category/availability filters, copy-level detail. & FR-1--3\\
+Authentication \& RBAC & JWT login, registration, demo accounts, server-side role guards. & FR-4\\
+Member self-service & Quota gauge, countdowns, renewal, hold management, clean-record check. & FR-6--9\\
+Circulation desk & Atomic issue/return, pre-flight checks, automatic EGP fines. & FR-12--14\\
+Reservations & Priority queues, pickup windows, notification, auto re-numbering. & FR-5, 11, 15\\
+Fines ledger & Assessed fines, collect-and-settle, restored eligibility. & FR-9, 17\\
+Catalog administration & Title creation, copy provisioning, barcode generation. & FR-16\\
+Governance & Staff management, live policies, immutable audit log. & FR-19--21\\
+AI librarian & Tool-calling agent, dual engine, permission and privacy boundaries. & FR-22--26\\
+Bilingual \& themes & RTL/LTR, light/dark, responsive desktop/tablet/mobile. & NFR-6--8\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{keybox}[Demonstrating the system]
+The seeded demo accounts let a reader experience each role immediately:
+\emph{Member} (\code{ahmed@library.sa}), \emph{Librarian}
+(\code{sulaiman@library.sa}), and \emph{Administrator}
+(\code{admin@library.sa}). The passwords are provided in the project README. A
+single \code{npm run dev} brings the whole system up, catalogue and all.
+\end{keybox}

@@ -1,0 +1,427 @@
+% ============================================================================
+%  Chapter 4 — System Design
+% ============================================================================
+\chapter{System Design}
+\label{ch:design}
+
+\section{Introduction}
+\label{sec:design-intro}
+
+This chapter presents the design of the Smart Library Management System: how it
+is structured, how its parts communicate, how its data is modelled, and how its
+security boundaries are drawn. The design is presented top-down. It begins with
+the architectural style and the deployment topology, then descends into the
+data model and its relationships, the decomposition of the back end into
+modules, the security and permission model, and finally the design system that
+gives the interface its consistent, institutional character.
+
+The guiding principle throughout is \emph{separation of concerns}. The title is
+separated from the copy; the API is separated from the data store by an explicit
+service layer; the presentation is separated from the logic by a REST boundary;
+and the AI layer is separated from the sensitive operations by a strict tool
+vocabulary and a permission check. Each separation is a place where a future
+maintainer can make a change without breaking everything else.
+
+\section{System Architecture}
+\label{sec:architecture}
+
+\subsection{Architectural Style}
+The system follows a classic \textbf{three-tier architecture} underpinned by a
+\textbf{modular monolith} on the server. The three tiers are the presentation
+tier (a React single-page application), the application tier (an Express REST
+API), and the data tier (MySQL). The application tier is a monolith in
+deployment --- a single Node.js process --- but it is modular in structure: each
+domain (auth, catalog, circulation, members, admin, ai) is an isolated folder
+with its own routes, controller, and service. This gives the simplicity of a
+monolith with much of the clarity of separate services, which is the right
+balance for a project of this size.
+
+\subsection{Deployment and Request Flow}
+At development and demonstration time the full system runs locally.
+Figure~\ref{fig:architecture} shows the runtime topology and the request path.
+The browser loads the React application from the Vite development server
+(port~3000). When the application needs data, it issues requests to
+\code{/api/v1/...}, which Vite proxies to the Express API (port~5001). The API
+authenticates the request, applies role guards, runs a parameterised query
+against MySQL (port~3306) inside a pooled connection, and returns a standard
+JSON envelope. This reverse-proxy arrangement keeps the browser on a single
+origin, so there are no cross-origin complications in normal use, while the
+CORS middleware permits direct access for tooling.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.98\linewidth}{!}{%
+\begin{tikzpicture}[
+  node distance=5mm,
+  tier/.style={draw=primary, fill=primary!6, rounded corners=4pt, line width=0.9pt,
+               minimum width=13.4cm, align=center, inner sep=10pt},
+  comp/.style={draw=primary!55, fill=white, rounded corners=3pt, minimum height=0.85cm,
+               minimum width=3.0cm, align=center, font=\footnotesize\sffamily, inner sep=3pt},
+  flow/.style={-{Stealth[length=3mm]}, line width=1.1pt, primary!80},
+  lbl/.style={font=\scriptsize\sffamily\color{slate}, fill=white, inner sep=2pt}
+]
+
+% ---------------- Presentation tier (0 .. -1.9)
+\node[tier, minimum height=1.9cm] (pres) at (0,0) {};
+\node[anchor=north west, font=\footnotesize\sffamily\bfseries\color{primary}] at ([xshift=10pt,yshift=-6pt]pres.north west) {Presentation Tier \textnormal{— React 19 SPA}};
+\node[comp] (member) at (-4.7,-0.55) {Member Portal};
+\node[comp] (libr)   at (-1.57,-0.55) {Librarian Console};
+\node[comp] (admin)  at (1.57,-0.55) {Admin Suite};
+\node[comp] (aiui)   at (4.7,-0.55) {AI Librarian Drawer};
+
+% ---------------- Application tier (-2.3 .. -5.4)
+\node[tier, minimum height=3.1cm] (app) at (0,-3.85) {};
+\node[anchor=north west, font=\footnotesize\sffamily\bfseries\color{primary}] at ([xshift=10pt,yshift=-6pt]app.north west) {Application Tier \textnormal{— Express REST API (:5001)}};
+\node[comp] (auth)    at (-5.3,-2.85) {auth};
+\node[comp] (catalog) at (-2.65,-2.85) {catalog};
+\node[comp] (circ)    at (0,-2.85) {circulation};
+\node[comp] (members) at (2.65,-2.85) {members};
+\node[comp] (adminm)  at (5.3,-2.85) {admin / ai};
+\node[draw=primary!35, fill=primary!11, rounded corners=3pt, minimum width=12.1cm, minimum height=0.9cm,
+      align=center] (mw) at (0,-4.55) {\footnotesize\sffamily JWT Auth \;$\cdot$\; Role Guards \;$\cdot$\; Audit Logger \;$\cdot$\; Central Error Handler};
+
+% ---------------- Data tier (-6.5 .. -8.0)
+\node[tier, minimum height=1.7cm] (data) at (0,-7.15) {};
+\node[anchor=north west, font=\footnotesize\sffamily\bfseries\color{primary}] at ([xshift=10pt,yshift=-6pt]data.north west) {Data Tier \textnormal{— MySQL / InnoDB (:3306)}};
+\node[comp, minimum width=12.1cm] (db) at (0,-7.55) {\footnotesize 15 normalised tables \;$\cdot$\; Foreign keys \;$\cdot$\; ACID transactions \;$\cdot$\; Row-level locks};
+
+% ---------------- External service
+\node[draw=amber, fill=amberlight, rounded corners=4pt, minimum width=4.2cm, minimum height=1.15cm,
+      align=center, font=\footnotesize\sffamily] (gemini) at (10.3,-3.85) {Google Gemini\\ function-calling};
+
+% ---------------- Flows
+\draw[flow] (pres.south) -- node[lbl,right]{HTTPS / JSON} (app.north);
+\draw[flow] (app.south) -- node[lbl,right]{pooled \texttt{mysql2} transactions} (data.north);
+\draw[flow, draw=amber, -{Stealth[length=3mm]}] (adminm.east) to[bend left=14] node[lbl,above]{tool calls} (gemini.west);
+
+\end{tikzpicture}%
+}
+\caption{Three-tier architecture and runtime request flow.}
+\label{fig:architecture}
+\end{figure}
+
+\subsection{The Standard Response Envelope}
+Every API response --- success or failure --- is wrapped in a uniform JSON
+envelope. This is a small design decision with a large payoff: the front end can
+handle every response through one code path, and every response carries a
+correlation identifier for tracing.
+
+\begin{center}
+\begin{tabular}{@{}l l@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}Field} & \textbf{\color{primary}Purpose}\\
+\midrule
+\code{data}  & The payload on success (else \code{null}).\\
+\code{error} & A structured error with a message and a machine-readable code, or \code{null}.\\
+\code{meta}  & A request identifier and an ISO timestamp, for tracing and correlation.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Data Model}
+\label{sec:data-model}
+
+\subsection{Design Philosophy: Title versus Copy}
+The most important modelling decision in the entire system is the separation of
+the \emph{bibliographic title} from the \emph{physical copy}. The \code{books}
+table describes an intellectual work --- its title, ISBN, publication year,
+description, and cached rating. The \code{book\_copies} table describes the
+individual printed items that represent that work, each with its own unique
+barcode, shelf location, and circulation status. A title may own many copies; a
+copy belongs to exactly one title.
+
+This separation is what makes the system honest about availability. ``Is this
+book available?'' becomes ``does this title have at least one copy whose status
+is \texttt{available}?'', a question the data model answers precisely. Loans
+and reservations reference \emph{copies}, not titles, so inventory is tracked at
+the granularity at which it physically exists.
+
+\subsection{The Entity--Relationship Model}
+Figure~\ref{fig:erd} presents the core entity--relationship diagram. For
+readability it focuses on the central tables and their cardinalities; the full
+column-level schema is given in Appendix~\ref{app:schema}.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize\sffamily,
+  ent/.style={draw=primary, fill=primary!6, rounded corners=2pt, line width=0.8pt,
+              minimum width=2.5cm, minimum height=0.85cm, align=center},
+  core/.style={ent, fill=amber!12, draw=amber, line width=1pt},
+  rel/.style={-{Stealth[length=2.2mm]}, line width=0.8pt, slate},
+  reln/.style={line width=0.8pt, slate},
+  card/.style={font=\tiny\sffamily\color{slate}, fill=white, inner sep=1pt}
+]
+
+% Users and Members (left)
+\node[ent] (users) at (0,0) {\textbf{users}\\ \tiny id, email, role, status};
+\node[ent] (members) at (0,-1.5) {\textbf{members}\\ \tiny member\_code, status};
+\draw[rel] (users) -- node[card,right]{1} node[card,left,pos=0.25]{1} (members);
+
+% Books (center top)
+\node[core] (books) at (5.2,0.4) {\textbf{books}\\ \tiny isbn, title, rating};
+
+% Authors / Categories (left of books)
+\node[ent] (authors) at (5.2,2.4) {\textbf{authors}};
+\node[ent] (categories) at (9.0,2.4) {\textbf{categories}};
+\draw[reln] (authors) -- node[card,left]{M} node[card,right,pos=0.3]{N} (books);
+\draw[reln] (categories) -- node[card,right]{M} node[card,left,pos=0.3]{N} (books);
+
+% Copies (center)
+\node[core] (copies) at (5.2,-1.5) {\textbf{book\_copies}\\ \tiny barcode, status, shelf};
+\draw[rel] (books) -- node[card,right]{1} node[card,left,pos=0.25]{M} (copies);
+
+% Loans (right of copies)
+\node[core] (loans) at (10.0,-1.5) {\textbf{loans}\\ \tiny due\_at, status};
+\draw[rel] (copies) -- node[card,above]{1} node[card,above,pos=0.75]{M} (loans);
+% members -> loans, routed beneath the copies row
+\draw[rel] (members.south) .. controls (2.6,-3.05) and (7.2,-3.05) .. node[card,below,pos=0.5]{M} (loans.south);
+
+% Fines (below loans)
+\node[ent] (fines) at (10.0,-3.4) {\textbf{fines}\\ \tiny amount, status};
+\draw[rel] (loans) -- node[card,right]{1} node[card,left,pos=0.25]{M} (fines);
+
+% Reservations (below copies)
+\node[ent] (res) at (5.2,-3.4) {\textbf{reservations}\\ \tiny queue\_position};
+\draw[rel] (books.east) to[bend right=8] node[card,right,pos=0.72]{M} (res.east);
+\draw[rel] (members.east) -- node[card,above]{M} (res.west);
+
+% Ratings (right of books)
+\node[ent] (ratings) at (10.0,0.4) {\textbf{book\_ratings}\\ \tiny rating, review};
+\draw[rel] (books) -- node[card,above]{1} node[card,above,pos=0.75]{M} (ratings);
+
+% Audit / Policy (bottom row, standalone)
+\node[ent] (audit) at (1.6,-4.9) {\textbf{audit\_logs}\\ \tiny action, entity};
+\node[ent] (policy) at (8.0,-4.9) {\textbf{policies}\\ \tiny key, value};
+
+\end{tikzpicture}
+\caption{Core entity--relationship diagram (cardinalities shown as 1\,:\,M).}
+\label{fig:erd}
+\end{figure}
+
+\subsection{Key Tables and Their Roles}
+Table~\ref{tab:tables} summarises the fifteen tables and the role each plays.
+The schema is fully normalised and indexed, and every foreign key is declared
+with an explicit cascade or restrict rule chosen to protect integrity.
+
+\begin{table}[H]
+\centering
+\caption{Database tables and responsibilities.}
+\label{tab:tables}
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\linewidth}{@{}>{\ttfamily\small\color{primarydark}}l X@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}Table} & \textbf{\color{primary}Responsibility}\\
+\midrule
+users        & Base identity and credentials for every role (member, librarian, admin).\\
+members      & Member profile, unique membership code, and borrowing eligibility.\\
+books        & Bibliographic master record for an intellectual work.\\
+authors      & Author records (many-to-many with books).\\
+book\_authors& Join table linking books to authors.\\
+categories   & Category taxonomy (many-to-many with books).\\
+book\_categories & Join table linking books to categories.\\
+book\_copies & Physical, barcode-tagged printed items with shelf location and status.\\
+loans        & Circulation transactions: issue, due, return, renewals.\\
+reservations & Hold queues with explicit queue positions and pickup windows.\\
+fines        & Financial penalties on overdue loans, in EGP.\\
+book\_ratings& Star ratings and written reviews per member per title.\\
+policies     & Configurable key--value circulation rules.\\
+audit\_logs  & Append-only journal of sensitive staff and admin actions.\\
+ai\_usage\_events & Privacy-preserving AI latency/outcome metrics (no query text).\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Integrity Constraints That Enforce Correctness}
+The schema does not merely store data; it enforces rules. Several constraints
+deserve specific mention because they are where correctness lives:
+
+\begin{itemize}
+  \item \textbf{A copy cannot hold two active loans.} The circulation logic
+        locks the copy row (\code{FOR UPDATE}) and checks its status inside the
+        transaction, so concurrent checkouts of the same copy are serialised.
+  \item \textbf{Barcodes and ISBNs are unique.} The \code{barcode} and
+        \code{isbn} columns are \code{UNIQUE}, preventing duplicate physical
+        items and duplicate catalogue records at the storage layer.
+  \item \textbf{A member rates a title once.} A unique key on
+        \code{(book\_id, user\_id)} in \code{book\_ratings} means a member has
+        exactly one rating per title, which is updated in place on re-rating.
+  \item \textbf{Circulation history is protected.} Foreign keys from
+        \code{loans} to \code{book\_copies} and \code{members} use
+        \code{ON DELETE RESTRICT}, so a copy or member with loan history cannot
+        be silently deleted. Physical copies may never be hard-deleted while a
+        bibliographic title exists (\code{ON DELETE RESTRICT} from
+        \code{book\_copies} to \code{books}).
+  \item \textbf{The audit log is append-only.} The application only ever
+        inserts into \code{audit\_logs}; there is no update or delete path.
+\end{itemize}
+
+\section{Back-End Module Decomposition}
+\label{sec:modules}
+
+The server is organised as a set of domain modules, each following the same
+three-file pattern: \code{*.routes.js} (HTTP surface), \code{*.controller.js}
+(request/response handling), and \code{*.service.js} (business logic and SQL).
+This consistency means a developer who understands one module understands the
+shape of all of them.
+
+\begin{table}[H]
+\centering
+\caption{Back-end domain modules and their responsibilities.}
+\label{tab:modules}
+\small
+\renewcommand{\arraystretch}{1.22}
+\begin{tabularx}{\linewidth}{@{}>{\ttfamily\small\color{primarydark}}l X@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}Module} & \textbf{\color{primary}Responsibility}\\
+\midrule
+auth        & Login, registration (with atomic member provisioning), and profile retrieval.\\
+catalog     & Titles, authors, categories, copies, search, and ratings/reviews.\\
+circulation & Loans (issue/return/renew), reservations, checkout-cart, and fines.\\
+members     & The signed-in member's loans, reservations, fines, and staff member lookup.\\
+admin       & Staff accounts, circulation policies, and the audit log.\\
+ai          & The agentic librarian: tool declarations, execution, and the Gemini/local engines.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The \textbf{shared utilities} cut across modules: \code{config/env.js} centralises
+all environment configuration with safe defaults; \code{config/db.js} owns the
+connection pool and the \code{withTransaction} helper; \code{middlewares/auth.js}
+provides the token verifier and the role guard; \code{middlewares/audit.js}
+writes audit entries; \code{middlewares/errorHandler.js} converts thrown errors
+into the standard envelope; and \code{utils/response.js} builds success and error
+responses.
+
+\section{Security and Permission Model}
+\label{sec:security-design}
+
+\subsection{Authentication}
+Authentication is stateless. On login the server issues a JWT signed with a
+server-side secret and carrying the user id, role, and email. On every
+subsequent request the token is verified and --- importantly --- the user is
+re-loaded from the database. Re-loading on each request means that a suspended
+or deleted account is denied access immediately, rather than continuing to enjoy
+access until a previously issued token expires. This is a deliberate trade-off
+of a little extra query cost for a stronger correctness guarantee.
+
+\subsection{Authorisation: Role-Based Access Control}
+Authorisation is enforced by a \code{requireRole(...)} middleware applied to
+protected routes. The three roles are:
+
+\begin{itemize}
+  \item \textbf{Member} --- may browse, place and cancel holds, view their own
+        loans and fines, renew, rate, and use the AI assistant.
+  \item \textbf{Librarian} --- may do everything a member can (in a staff
+        context) plus the circulation desk, catalogue management, reservation
+        management, and fine settlement.
+  \item \textbf{Administrator} --- may do everything a librarian can plus staff
+        management, policy configuration, and audit-log access.
+\end{itemize}
+
+Every guard is applied on the \emph{server}. The interface additionally hides
+actions a role cannot perform, but that is a convenience, not the security
+boundary. The boundary is the middleware: a request from a member to a staff
+endpoint is rejected regardless of what the browser tries to do.
+
+\begin{table}[H]
+\centering
+\caption{Role-based access-control matrix (allowed capabilities).}
+\label{tab:rbac}
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X ccc@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}Capability} & \textbf{\color{primary}Member} & \textbf{\color{primary}Librarian} & \textbf{\color{primary}Admin}\\
+\midrule
+Browse catalogue \& shelf mapping        & \checkmark & \checkmark & \checkmark\\
+AI librarian drawer                       & \checkmark & \checkmark & \checkmark\\
+Borrowing cart \& pickup hold             & \checkmark & \checkmark & \checkmark\\
+Place / cancel hold (waitlist)            & \checkmark & \checkmark & \checkmark\\
+Renew own loans, view own fines           & \checkmark & ---        & ---\\
+Circulation desk (issue / return)         & ---        & \checkmark & \checkmark\\
+Manage titles \& physical copies          & ---        & \checkmark & \checkmark\\
+Manage reservations, settle fines         & ---        & \checkmark & \checkmark\\
+Staff accounts \& credentials             & ---        & ---        & \checkmark\\
+Circulation policies                      & ---        & ---        & \checkmark\\
+Immutable audit log                       & ---        & ---        & \checkmark\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{The AI Permission Boundary}
+The AI assistant is treated as an untrusted actor that happens to be helpful.
+It is given a fixed vocabulary of tools and nothing more. It cannot run SQL,
+cannot read another member's private data, cannot change policies, and cannot
+manage staff. Actions that require a member (placing a hold, reading one's own
+account, cancelling a hold) are wrapped in a \code{requireMember} check that
+returns an \code{AUTH_REQUIRED} signal when no signed-in member is present; the
+assistant is then instructed to ask the user to sign in and must never claim the
+action succeeded. This boundary is what makes it safe to expose an LLM-driven
+feature in a system that manages financial obligations.
+
+\subsection{Privacy}
+The system records AI \emph{performance} --- latency, model, and outcome --- in
+\code{ai\_usage\_events}, but it deliberately does \emph{not} store the text of
+users' questions. This preserves a useful operational signal (how fast and how
+reliable is the assistant?) without building a surveillance log of what readers
+ask for.
+
+\section{Interface Design System}
+\label{sec:design-system}
+
+\subsection{Institutional Visual Language}
+The interface aims for the calm, high-trust feel appropriate to an academic
+library. It is built on a small, semantic set of CSS custom properties
+(design tokens) so that the entire look can be re-themed from one place. A deep
+``Oxford Navy'' anchors the brand; a warm ``Library Amber'' marks the AI and
+accent surfaces; and a precise set of status colours distinguishes the four
+circulation states (available, borrowed, reserved, and overdue/fine) so that a
+reader can understand a screen at a glance.
+
+\begin{table}[H]
+\centering
+\caption{Core design tokens (light mode).}
+\label{tab:tokens}
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\linewidth}{@{}>{\ttfamily\small\color{primarydark}}l l X@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}Token} & \textbf{\color{primary}Value} & \textbf{\color{primary}Usage}\\
+\midrule
+--primary      & \#1E3A5F & Navbars, primary buttons, active states.\\
+--primary-hover& \#152943 & Hover and pressed states.\\
+--amber / --ai & \#B45309 / \#1D4ED8 & AI drawer, accents, high-value emphasis.\\
+--available    & \#15803D & In-stock copies, active status.\\
+--borrowed     & \#1D4ED8 & Active loans.\\
+--reserved     & \#4338CA & Holds and due-soon countdowns.\\
+--danger       & \#B91C1C & Overdue loans, unpaid fines, destructive actions.\\
+--page / --surface & \#FCFCFA / \#FFFFFF & Page background and cards.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Bilingual Directionality (RTL/LTR)}
+The interface is \emph{Arabic-first}. Directionality is not an afterthought
+bolted onto an English layout; the design is built so that the entire layout can
+flip between right-to-left (Arabic, using the Cairo font) and left-to-right
+(English, using Plus Jakarta Sans) around a single language toggle. Sidebars,
+navigation order, and typography all mirror correctly, so the Arabic experience
+is a first-class one rather than a translation of a left-to-right design.
+
+\subsection{Theming and Responsiveness}
+Light and dark modes are implemented entirely through the token layer, so
+switching theme is a single class change with no per-component logic. The layout
+is responsive: on desktop the staff consoles use a persistent sidebar; on
+mobile the sidebar collapses into a slide-over drawer and the catalogue's grid of
+book cards condenses into a touch-friendly single column. These behaviours are
+demonstrated with real screenshots in Chapter~\ref{ch:implementation}.
+
+\begin{keybox}[Design as a set of guarantees]
+The design system is best understood not as a colour palette but as a set of
+guarantees to the reader: \emph{a status colour always means the same thing; the
+interface always speaks your language in the correct direction; and the same
+action always lives in the same relative place, on any device.} Consistency is
+a feature.
+\end{keybox}

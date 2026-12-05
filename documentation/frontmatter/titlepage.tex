@@ -1,0 +1,66 @@
+% ============================================================================
+%  Title / Cover Page
+% ============================================================================
+\begin{titlepage}
+\thispagestyle{empty}
+
+% Full-bleed institutional header band
+\AddToShipoutPictureBG*{%
+  \begin{tikzpicture}[remember picture, overlay]
+    \fill[primary] (current page.north west) rectangle ([yshift=-5.65cm]current page.north east);
+    \fill[amber]   ([yshift=-5.65cm]current page.north west) rectangle ([yshift=-5.93cm]current page.north east);
+  \end{tikzpicture}}
+
+\centering
+\vspace*{0.5cm}
+{\sffamily\color{white}\bfseries\Large Suez Canal University}\\[5pt]
+{\sffamily\color{white}\large Faculty of Commerce}\\[4pt]
+{\sffamily\color{white!88!amber}\normalsize English Section \,$\cdot$\, Business Information Systems (BIS) Program}
+
+\vspace{2.35cm}
+
+% ---------------------------------------------------------------- Emblem
+\begin{tikzpicture}
+  \fill[primary!7] (0,0) circle (1.55cm);
+  \draw[primary!25, line width=1.1pt] (0,0) circle (1.42cm);
+  \fill[primary, rounded corners=9pt] (-1.05,-1.05) rectangle (1.05,1.05);
+  \node[white, font=\sffamily\bfseries\fontsize{46}{46}\selectfont] at (0,0.02) {\&};
+  \foreach \a in {90,210,330}{\fill[amber] (\a:1.42) circle (2pt);}
+\end{tikzpicture}
+
+\vspace{1.15cm}
+
+{\color{amber}\sffamily\bfseries\large GRADUATION PROJECT}\\[12pt]
+
+{\sffamily\bfseries\color{primary}\fontsize{31}{35}\selectfont Smart Library\\[1pt] Management System}\\[8pt]
+{\sffamily\large\color{slate} LMS 2026}\\[8pt]
+{\arabicfont\fontsize{20}{27}\selectfont\color{primary!85} نظام إدارة المكتبة الذكي}
+
+\vspace{1.5cm}
+
+\begin{minipage}{0.84\linewidth}
+\centering
+{\sffamily\normalsize\color{slate}
+A full-stack, AI-powered library circulation and bibliographic platform\\ for academic libraries, built with React 19, Express and MySQL.}
+\end{minipage}
+
+\vfill
+
+% ---------------------------------------------------------------- Submission block
+\begin{minipage}{0.86\linewidth}
+\centering
+{\sffamily\footnotesize\color{slate} Submitted in partial fulfilment of the requirements for the graduation project course}\\[14pt]
+{\sffamily\small\bfseries\color{amber} SUPERVISED BY}\\[3pt]
+{\sffamily\normalsize\color{primarydark} Dr.\ \rule{4.6cm}{0.4pt}}\\[16pt]
+{\sffamily\small\bfseries\color{amber} TEAM WORK}\\[5pt]
+{\sffamily\small\color{primarydark}
+\rule{5.4cm}{0.4pt}\ \ $\cdot$\ \ \rule{5.4cm}{0.4pt}\\[3pt]
+\rule{5.4cm}{0.4pt}\ \ $\cdot$\ \ \rule{5.4cm}{0.4pt}}
+\end{minipage}
+
+\vspace{1.5cm}
+
+{\sffamily\small\color{slate} Ismailia, Egypt \quad$\cdot$\quad Academic Year 2025\,/\,2026}
+
+\vspace*{0.3cm}
+\end{titlepage}

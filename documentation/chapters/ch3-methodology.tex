@@ -1,0 +1,274 @@
+% ============================================================================
+%  Chapter 3 — Methodology
+% ============================================================================
+\chapter{Methodology}
+\label{ch:methodology}
+
+\section{Introduction}
+\label{sec:method-intro}
+
+A library management system is not a single feature but a web of interlocking
+behaviours: a change to the fine policy ripples into the circulation desk, the
+member portal, and the AI assistant at once. Building such a system up-front
+from a frozen specification is risky, because the hardest requirements only
+become clear once a working slice exists. For that reason this project adopted
+an iterative, agile methodology, guided by the Scrum framework, which allowed
+the team to deliver a functioning vertical slice early and to refine it
+continuously in response to what was learned.
+
+This chapter describes the process: the framework and its roles, the resulting
+sprint plan and product backlog, and the functional and non-functional
+requirements that the process was used to satisfy.
+
+\section{The Agile Process}
+\label{sec:agile}
+
+\subsection{Why Agile}
+The project's scope was broad but its priorities were clear: data integrity and
+circulation correctness mattered more than, say, cosmetic polish, and the AI
+feature had to be built on top of a stable catalogue. Agile suited these
+conditions because it works in short, time-boxed iterations and produces a
+potentially shippable increment at the end of each. That let the team validate
+the riskiest parts --- transactions, role guards, concurrency --- before
+investing in the features that depend on them.
+
+\subsection{Scrum Framework}
+Scrum is a lightweight framework for managing work in complex domains. Rather
+than a rigid methodology, it is a set of roles, events, and artefacts that
+together create a rhythm of planning, doing, inspecting, and adapting. The team
+adopted the framework in a pragmatic, scaled-down form appropriate to an
+academic project: sprints were one to two weeks, ceremonies were informal, and
+the artefacts were kept lean.
+
+The three pillars of Scrum guided the work throughout:
+
+\begin{itemize}
+  \item \textbf{Transparency.} The product backlog, sprint board, and the
+        running system itself made progress visible to every team member.
+  \item \textbf{Inspection.} Each increment was reviewed against its
+        acceptance criteria before it was considered done.
+  \item \textbf{Adaptation.} When a review revealed a gap --- for example, that
+        the reservation queue needed to handle pickup holds as well as wait
+        queues --- the backlog was re-prioritised for the next sprint.
+\end{itemize}
+
+\subsection{Scrum Roles}
+The classic Scrum team has three roles. In this project they were filled as
+follows:
+
+\begin{itemize}
+  \item \textbf{Product Owner} --- a team member who owned the backlog,
+        protected the priority order, and made the final call on scope. This
+        role kept the project focused on the highest-value increments.
+  \item \textbf{Scrum Master} --- a team member who facilitated the process,
+        removed blockers, and kept the ceremonies productive.
+  \item \textbf{Development Team} --- the whole team, working
+        cross-functionally across front end, back end, database, and AI. Because
+        the team was small, every member contributed across the stack.
+\end{itemize}
+
+\subsection{Scrum Events}
+The team ran the standard Scrum events, scaled to its size:
+
+\begin{enumerate}
+  \item \textbf{Sprint Planning} --- at the start of each sprint, the team
+        selected the highest-priority backlog items and turned them into a
+        sprint goal and a task list.
+  \item \textbf{Daily Stand-up} --- a short daily synchronisation on progress,
+        next steps, and blockers.
+  \item \textbf{Sprint Review} --- a demonstration of the working increment to
+        the Product Owner (and, where relevant, the supervisor), checked against
+        acceptance criteria.
+  \item \textbf{Sprint Retrospective} --- a reflection on what worked and what
+        did not, feeding concrete process improvements into the next sprint.
+\end{enumerate}
+
+\subsection{Scrum Artefacts}
+The artefacts provided the transparency the process depends on:
+
+\begin{itemize}
+  \item \textbf{Product Backlog} --- the master, prioritised list of every item
+        the system needed, described in Section~\ref{sec:backlog}.
+  \item \textbf{Sprint Backlog} --- the subset of the product backlog selected
+        for the current sprint, broken into concrete tasks.
+  \item \textbf{Increment} --- the working, integrated result of each sprint:
+        the runnable application.
+\end{itemize}
+
+\section{Project Plan and Sprints}
+\label{sec:sprints}
+
+The work was organised into five thematic sprints, each delivering a coherent
+increment. The sequencing was driven by dependency: the catalogue had to exist
+before circulation could reference it, circulation had to exist before
+reservations and fines made sense, and the AI assistant had to sit on top of a
+working catalogue and cart.
+
+\begin{table}[H]
+\centering
+\caption{Sprint plan and delivered increments.}
+\label{tab:sprints}
+\small
+\renewcommand{\arraystretch}{1.35}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{1.3cm} >{\raggedright\arraybackslash}p{3.0cm} X@{}}
+\toprule
+\rowcolor{primary!8}
+\textbf{\color{primary}Sprint} & \textbf{\color{primary}Theme} & \textbf{\color{primary}Delivered increment}\\
+\midrule
+1 & Foundation & Authentication, RBAC skeleton, MySQL schema and seeds, and the public catalogue with search and filters.\\
+2 & Circulation & Item-level barcode checkout and check-in inside ACID transactions, automatic overdue fines, and the librarian dashboard.\\
+3 & Reservations \& Fines & Priority hold queues, pickup windows, the fines ledger with settlement, and the member self-service portal.\\
+4 & Agentic AI & The AI librarian with tool-calling, the borrowing cart, Gemini integration, and the deterministic offline fallback.\\
+5 & Governance \& Polish & Administrator staff and policy management, the immutable audit log, full RTL/LTR and dark mode, and responsive refinement.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Product Backlog}
+\label{sec:backlog}
+
+The product backlog below is the prioritised record of the system's features.
+Priority is marked High~(H), Medium~(M), or Low~(L), and each item is assigned
+to the sprint in which it was delivered. Several late items --- the borrowing
+cart and the AI agent --- emerged during review and were folded into the AI
+sprint, which illustrates the adaptive nature of the process.
+
+\begin{table}[H]
+\centering
+\caption{Product backlog (prioritised, with sprint assignment).}
+\label{tab:backlog}
+\small
+\renewcommand{\arraystretch}{1.22}
+\begin{tabularx}{\linewidth}{@{}c >{\raggedright\arraybackslash}X c c@{}}
+\toprule
+\rowcolor{primary!8}
+\textbf{\color{primary}ID} & \textbf{\color{primary}Backlog item} & \textbf{\color{primary}Sprint} & \textbf{\color{primary}Pri.}\\
+\midrule
+1  & Member registration and secure login (JWT)                    & 1 & H\\
+2  & Role-based access control (Member / Librarian / Admin)        & 1 & H\\
+3  & MySQL schema, constraints, and seed data                      & 1 & H\\
+4  & Public catalogue with live search by title, author, ISBN      & 1 & H\\
+5  & Category taxonomy and availability filtering                  & 1 & H\\
+6  & Book detail view with copy list, barcodes, and shelf location & 1 & M\\
+7  & Issue a physical loan by barcode (ACID, quota, fines checks)  & 2 & H\\
+8  & Return a copy with automatic overdue-fine assessment (EGP)    & 2 & H\\
+9  & Librarian operational dashboard with KPIs and quick desk      & 2 & H\\
+10 & Bibliographic title and physical-copy management              & 2 & M\\
+11 & Priority hold queue with explicit queue positions             & 3 & H\\
+12 & Availability-driven pickup window (default 48\,h)            & 3 & H\\
+13 & Fines ledger with collect-and-settle                          & 3 & H\\
+14 & Member self-service portal (loans, countdowns, quota)         & 3 & H\\
+15 & Self-service online loan renewal within policy                & 3 & M\\
+16 & Star ratings and written reviews                              & 3 & L\\
+17 & Agentic AI librarian with real tool calls                     & 4 & H\\
+18 & Borrowing cart drawer with live badge                         & 4 & M\\
+19 & Gemini function-calling integration                           & 4 & H\\
+20 & Deterministic bilingual fallback engine                       & 4 & H\\
+21 & Administrator staff-account management                        & 5 & H\\
+22 & Configurable circulation policies                             & 5 & H\\
+23 & Immutable audit log                                           & 5 & H\\
+24 & Full Arabic RTL / English LTR internationalisation            & 5 & M\\
+25 & Light and dark themes, responsive design                      & 5 & M\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Functional Requirements}
+\label{sec:functional-req}
+
+The functional requirements describe what the system must \emph{do}. They are
+grouped by the portal that exposes them, which mirrors the role-based structure
+of the design. The identifiers (FR-n) are referenced in later chapters.
+
+\subsection{Public and Member Requirements}
+\begin{longtable}{@{}p{1.3cm} >{\raggedright\arraybackslash}p{13.6cm}@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}ID} & \textbf{\color{primary}Requirement}\\
+\midrule
+\endhead
+FR-1  & Visitors can browse the catalogue and search by title, author, ISBN, or keyword, in Arabic or English.\\
+FR-2  & Visitors can filter by category and by real-time availability.\\
+FR-3  & Visitors can view a title's bibliographic details, the physical copies with barcodes and shelf locations, and reader reviews.\\
+FR-4  & Members can register, log in, and receive a membership code.\\
+FR-5  & Signed-in members can place a pickup hold on an available copy, or join the wait queue when all copies are out.\\
+FR-6  & Members can view active loans, due-date countdowns, and their borrowing-quota usage.\\
+FR-7  & Members can renew a loan online when policy permits (not overdue, under the renewal cap, no pending hold).\\
+FR-8  & Members can view their holds with queue positions and cancel them.\\
+FR-9  & Members can view their fines and confirm clean standing.\\
+FR-10 & Members can rate a title (1--5 stars) and leave a written review.\\
+FR-11 & Members can add books to a borrowing cart and check out the whole cart at once.\\
+\bottomrule
+\end{longtable}
+
+\subsection{Librarian Requirements}
+\begin{longtable}{@{}p{1.3cm} >{\raggedright\arraybackslash}p{13.6cm}@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}ID} & \textbf{\color{primary}Requirement}\\
+\midrule
+\endhead
+FR-12 & Librarians can issue a loan by scanning/entering a barcode and selecting a member, after automatic eligibility checks.\\
+FR-13 & The system rejects a loan when the member is inactive, over quota, has outstanding fines above threshold, or the copy is unavailable/reserved for another member.\\
+FR-14 & Librarians can check in a copy; the system computes days late and assesses a fine in EGP automatically.\\
+FR-15 & Returning a copy notifies the next member in the hold queue and starts a pickup window.\\
+FR-16 & Librarians can add bibliographic titles and provision physical copies with generated barcodes and shelf locations.\\
+FR-17 & Librarians can view and manage reservation queues, notify waiting members, and manage fines.\\
+FR-18 & Librarians see an operational dashboard with KPIs (active loans, copies, holds, overdues) and a quick circulation desk.\\
+\bottomrule
+\end{longtable}
+
+\subsection{Administrator Requirements}
+\begin{longtable}{@{}p{1.3cm} >{\raggedright\arraybackslash}p{13.6cm}@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}ID} & \textbf{\color{primary}Requirement}\\
+\midrule
+\endhead
+FR-19 & Administrators can create staff accounts and assign roles, and suspend accounts.\\
+FR-20 & Administrators can configure circulation policies (loan duration, quota, renewal cap, daily fine, hold window, AI switch).\\
+FR-21 & Administrators can view an immutable, filterable audit log of sensitive actions.\\
+\bottomrule
+\end{longtable}
+
+\subsection{AI Librarian Requirements}
+\begin{longtable}{@{}p{1.3cm} >{\raggedright\arraybackslash}p{13.6cm}@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}ID} & \textbf{\color{primary}Requirement}\\
+\midrule
+\endhead
+FR-22 & The assistant answers catalogue and policy questions in Arabic or English.\\
+FR-23 & The assistant performs real actions via tools: search, add/remove cart items, place/cancel holds, read the member's account, open a book, and navigate.\\
+FR-24 & Actions that require a signed-in member must refuse when unauthenticated and must never claim false success.\\
+FR-25 & The assistant must remain functional without an external API key or network connection.\\
+FR-26 & The assistant must never store users' query text; only aggregate performance metrics are logged.\\
+\bottomrule
+\end{longtable}
+
+\section{Non-Functional Requirements}
+\label{sec:nonfunctional-req}
+
+The non-functional requirements describe the qualities the system must uphold.
+They are the constraints that shaped architecture as much as features did.
+
+\begin{longtable}{@{}p{1.5cm} >{\raggedright\arraybackslash}p{4.6cm} >{\raggedright\arraybackslash}p{8.6cm}@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}ID} & \textbf{\color{primary}Quality} & \textbf{\color{primary}Requirement}\\
+\midrule
+\endhead
+NFR-1 & Data integrity & Lending operations are atomic; a copy can never have two active loans; fines are never silently lost.\\
+NFR-2 & Concurrency safety & Checkout and check-in use row-level locking (\code{FOR UPDATE}) to prevent race conditions.\\
+NFR-3 & Security & Passwords are hashed (BCrypt); tokens are signed (JWT); all role boundaries are enforced on the server.\\
+NFR-4 & Privacy & The AI layer does not persist user query text, only latency/outcome metrics.\\
+NFR-5 & Availability of core function & The catalogue and member flows work even if the AI service is unavailable.\\
+NFR-6 & Internationalisation & Full Arabic (RTL) and English (LTR) with correct directionality and typography.\\
+NFR-7 & Accessibility \& theming & Light and dark themes; legible contrast; keyboard-operable modals.\\
+NFR-8 & Responsiveness & Usable on desktop, tablet, and mobile viewports.\\
+NFR-9 & Maintainability & Modular backend services; token-based design system; linted code.\\
+NFR-10 & Auditability & Every sensitive staff/admin action is recorded in an append-only audit log.\\
+\bottomrule
+\end{longtable}
+
+\begin{amberbox}[Requirements traceability]
+Each functional requirement maps to a module and, ultimately, to a discussion in
+Chapters~\ref{ch:design} and~\ref{ch:implementation}. This traceability is what
+keeps the report honest: a requirement is only ``done'' when a reader can point
+to the screen or the code that satisfies it.
+\end{amberbox}

@@ -1,0 +1,113 @@
+% ============================================================================
+%  Appendix A — REST API Reference
+% ============================================================================
+\chapter{REST API Reference}
+\label{app:api}
+
+This appendix documents the REST API exposed by the Express backend. All
+endpoints are versioned under \code{/api/v1} and return the standard JSON
+envelope described in Section~\ref{sec:architecture}. Where an endpoint requires
+authentication, the caller must send a valid Bearer token in the
+\code{Authorization} header. Role restrictions are shown as
+\emph{Member+}, \emph{Librarian+}, or \emph{Admin}.
+
+\section{Authentication}
+\label{app:api-auth}
+
+\begin{longtable}{@{}>{\ttfamily\small}p{4.3cm} >{\raggedright\arraybackslash}p{1.9cm} >{\raggedright\arraybackslash}p{7.7cm}@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}Endpoint} & \textbf{\color{primary}Access} & \textbf{\color{primary}Description}\\
+\midrule
+\endhead
+POST /auth/login    & Public   & Authenticates credentials; returns a JWT and the user profile.\\
+POST /auth/register & Public   & Creates a member account and linked membership record atomically.\\
+POST /auth/logout   & Public   & Client-side session termination.\\
+GET  /auth/me       & Member+  & Returns the profile of the currently authenticated bearer.\\
+\bottomrule
+\end{longtable}
+
+\section{Catalogue}
+\label{app:api-catalog}
+
+\begin{longtable}{@{}>{\ttfamily\small}p{4.3cm} >{\raggedright\arraybackslash}p{1.9cm} >{\raggedright\arraybackslash}p{7.7cm}@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}Endpoint} & \textbf{\color{primary}Access} & \textbf{\color{primary}Description}\\
+\midrule
+\endhead
+GET  /books                & Public    & Search and list titles with pagination, category, and availability filters.\\
+GET  /books/categories     & Public    & List all catalogue categories.\\
+GET  /books/authors        & Public    & List all registered authors.\\
+GET  /books/:id            & Public    & Full title record including copies, shelf locations, and reviews.\\
+GET  /books/:id/ratings    & Public    & Rating breakdown and recent reviews for a title.\\
+POST /books/:id/ratings    & Member+   & Submit or update a 1--5 star rating and written review.\\
+POST /books                & Librarian+& Create a title and provision physical copies with generated barcodes.\\
+PUT  /books/:id            & Librarian+& Update bibliographic metadata for a title.\\
+DELETE /books/:id          & Admin     & Archive (soft-delete) a title.\\
+\bottomrule
+\end{longtable}
+
+\section{Circulation, Reservations and Fines}
+\label{app:api-circulation}
+
+\begin{longtable}{@{}>{\ttfamily\small}p{4.3cm} >{\raggedright\arraybackslash}p{1.9cm} >{\raggedright\arraybackslash}p{7.7cm}@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}Endpoint} & \textbf{\color{primary}Access} & \textbf{\color{primary}Description}\\
+\midrule
+\endhead
+GET  /loans                  & Librarian+ & List loans with status and member filters.\\
+POST /loans                  & Librarian+ & Issue a physical loan inside an ACID transaction after eligibility checks.\\
+POST /loans/:id/return       & Librarian+ & Check in a copy; auto-assess overdue fine and serve the next hold.\\
+POST /loans/:id/renew        & Member+    & Renew a loan after policy checks (not overdue, under cap, no pending hold).\\
+GET  /reservations           & Member+    & List hold queues and reservations.\\
+POST /reservations           & Member+    & Place a hold (pickup or waitlist) and assign a queue position.\\
+POST /reservations/:id/cancel& Member+    & Cancel a hold and re-number the queue.\\
+POST /cart/checkout          & Member+    & Check out a whole borrowing cart (isolated per-book results).\\
+GET  /fines                  & Member+    & List assessed fines with details.\\
+POST /fines/:id/settle       & Librarian+ & Collect and settle a fine in EGP.\\
+\bottomrule
+\end{longtable}
+
+\section{Members and Administration}
+\label{app:api-admin}
+
+\begin{longtable}{@{}>{\ttfamily\small}p{4.3cm} >{\raggedright\arraybackslash}p{1.9cm} >{\raggedright\arraybackslash}p{7.7cm}@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}Endpoint} & \textbf{\color{primary}Access} & \textbf{\color{primary}Description}\\
+\midrule
+\endhead
+GET  /members/me/loans         & Member+ & Active and past loans for the authenticated member.\\
+GET  /members/me/reservations  & Member+ & Active reservations for the authenticated member.\\
+GET  /members/me/fines         & Member+ & Fines assessed to the authenticated member.\\
+GET  /members                  & Librarian+ & Search and list member profiles with standing.\\
+GET  /members/:id              & Librarian+ & Retrieve a member record with loans, holds, and fines.\\
+GET  /admin/staff              & Admin   & List staff accounts and roles.\\
+POST /admin/staff              & Admin   & Provision a new staff account.\\
+PUT  /admin/staff/:id/status   & Admin   & Toggle a staff account's active/suspended state.\\
+GET  /admin/policies           & Admin   & Retrieve current circulation policies.\\
+PUT  /admin/policies           & Admin   & Update circulation rules and fine values.\\
+GET  /admin/audit-logs         & Admin   & Retrieve the immutable audit trail with filtering.\\
+\bottomrule
+\end{longtable}
+
+\section{AI Assistant}
+\label{app:api-ai}
+
+\begin{longtable}{@{}>{\ttfamily\small}p{4.3cm} >{\raggedright\arraybackslash}p{1.9cm} >{\raggedright\arraybackslash}p{7.7cm}@{}}
+\toprule
+\rowcolor{primary!8}\textbf{\color{primary}Endpoint} & \textbf{\color{primary}Access} & \textbf{\color{primary}Description}\\
+\midrule
+\endhead
+POST /ai/assistant     & Public    & Process a message through the agent; returns reply, actions, cart, and suggestions. Requires a member for account/hold tools.\\
+GET  /ai/capabilities  & Public    & List the tools available to the assistant.\\
+GET  /health           & Public    & Service and database health check.\\
+\bottomrule
+\end{longtable}
+
+\begin{keybox}[Consistent error handling]
+Errors return a non-null \code{error} object with a human-readable
+\code{message} and a machine-readable \code{code} (for example
+\code{INVALID\_CREDENTIALS}, \code{MAX\_LOANS\_EXCEEDED},
+\code{COPY\_ALREADY\_BORROWED}, or \code{OUTSTANDING\_FINES}). The front end maps
+these codes to localised messages, so the same backend error can be presented in
+Arabic or English without duplicating logic.
+\end{keybox}

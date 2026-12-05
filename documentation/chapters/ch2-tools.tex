@@ -1,0 +1,252 @@
+% ============================================================================
+%  Chapter 2 — Tools and Technologies
+% ============================================================================
+\chapter{Tools and Technologies}
+\label{ch:tools}
+
+\section{Introduction}
+\label{sec:tools-intro}
+
+Every engineering decision in this project was a trade-off. The purpose of
+this chapter is to record those decisions honestly: which languages,
+frameworks, libraries, services, and development tools were used to build the
+Smart Library Management System, and --- more importantly --- \emph{why} each
+was chosen over its alternatives. A report that lists a technology without
+justifying it helps no future maintainer. A report that explains the reasoning
+lets the next developer change the system with confidence, because they
+understand what each part was there to do.
+
+The system is a full-stack JavaScript application. This was a deliberate
+unifying choice: one language across the browser, the server, and the tooling
+reduces context switching, lets types and conventions flow end-to-end, and
+allows the entire project to be installed and run with a single package
+manager. The sections below move from the languages, through the front-end and
+back-end stacks and the database, to the external services and the development
+tooling.
+
+\section{Programming Languages}
+\label{sec:languages}
+
+\subsection{JavaScript (ES2022+)}
+JavaScript --- executed as ECMAScript modules on Node.js and in the browser ---
+is the primary implementation language of the entire system. The choice was
+driven by three factors. First, the front end is unavoidably JavaScript, so
+using it on the server as well keeps the mental model consistent: the same
+promise semantics, the same JSON handling, and the same module system apply on
+both sides. Second, the modern language (with \code{async}/\code{await},
+optional chaining, and native modules) is expressive enough for the modular
+service layer this project uses. Third, the ecosystem is unmatched for the
+specific needs here: React for the interface, Express for the API, and
+\code{mysql2} for the database driver all target it natively.
+
+\subsection{JSX}
+The React interface is written in JSX, a syntax extension that lets markup be
+expressed directly inside JavaScript. JSX compiles to ordinary function calls,
+so it costs nothing at runtime, but it makes component structure far easier to
+read and reason about than manually constructed DOM trees.
+
+\subsection{SQL}
+The database layer is written in hand-authored, parameterised SQL rather than
+being hidden behind an Object--Relational Mapper (ORM). This was an intentional
+choice for a data-integrity-focused system: the exact locking clauses
+(\code{SELECT ... FOR UPDATE}), the aggregate sub-queries that compute copy
+availability, and the transactional boundaries are all visible and auditable in
+the source. The schema itself is a pure MySQL DDL script, described in
+Chapter~\ref{ch:design}.
+
+\subsection{CSS (with Custom Properties)}
+Styling is implemented in hand-written CSS organised around CSS custom
+properties (\emph{design tokens}). Rather than adopting a heavy utility
+framework, the project defines a small, semantic token vocabulary --- colours,
+surfaces, and status roles --- and builds components against it. This keeps the
+light/dark themes, the Arabic right-to-left layout, and the visual language
+under direct control, which matters for an institutional interface.
+
+\section{Front-End Stack}
+\label{sec:frontend-stack}
+
+\subsection{React 19}
+React is a declarative, component-based library for building user interfaces.
+Its model --- describe the UI as a function of state, and let the library
+reconcile the DOM --- maps cleanly onto the dashboard-heavy screens of a library
+management system, where tables, filters, and modals update in response to
+data. React~19's improved hooks and rendering behaviour handle the live
+search, the cart, and the AI drawer without manual DOM manipulation. The
+component model also enforces the separation between the three portals
+(Member, Librarian, Administrator) that the design requires.
+
+\subsection{Vite 8}
+Vite is the build tool and development server. It provides two things the
+project relies on heavily: extremely fast Hot Module Replacement (HMR) during
+development, and a production build that bundles the application for
+deployment. Vite's plugin system is also used to solve a practical problem ---
+a custom plugin probes port~5001 and automatically starts the Express backend
+if it is not already running (described in Chapter~\ref{ch:implementation}). The
+development server also proxies \code{/api} requests to the backend, keeping the
+browser on a single origin.
+
+\subsection{React Router 7}
+Client-side routing is handled with React Router. The application defines a
+small, explicit route table (the catalogue, the login, the member portal, the
+librarian console, and the administrator suite), and navigation is
+history-based so that URLs remain shareable and the back button behaves
+correctly. An unknown route safely falls back to the catalogue.
+
+\subsection{Lucide React (Iconography)}
+The interface uses Lucide React for its icon set --- a clean, consistent family
+of SVG icons covering the roughly forty actions the system exposes (circulation,
+barcodes, status badges, ratings, the AI assistant, and administration). Using
+a single icon family keeps the visual language coherent and avoids the visual
+noise of mixing icon styles.
+
+\section{Back-End Stack}
+\label{sec:backend-stack}
+
+\subsection{Node.js}
+Node.js provides the server runtime. Its non-blocking, event-driven I/O model
+suits an API whose dominant cost is database round-trips rather than CPU work,
+and it lets the backend share the language and module system of the front end.
+
+\subsection{Express}
+Express is the web framework that exposes the REST API. It was chosen for its
+minimalism and transparency: routing, middleware pipelines, and error handling
+are all explicit, which makes the security middleware (authentication, role
+guards, and the audit logger) easy to reason about. The application is
+organised into domain modules --- auth, catalog, circulation, members, admin,
+and ai --- mounted under \code{/api/v1}, each with its own routes, controller, and
+service.
+
+\subsection{MySQL2}
+The database driver is \code{mysql2}, used through its promise-based API. It
+supports connection pooling (bounded at ten connections), prepared statements
+that protect against SQL injection, and --- critically for this system ---
+explicit multi-statement transactions, which is what allows a checkout or a
+check-in to be atomic. Because the project uses raw SQL, \code{mysql2}'s faithful
+pass-through of locking and transaction semantics was essential.
+
+\subsection{JSON Web Tokens (JWT)}
+Authentication is stateless, based on JSON Web Tokens signed with \code{HS256}
+and expiring after seven days. On each request the bearer token is verified and
+the user is re-loaded from the database, so that a suspended account is denied
+access immediately rather than only after its token expires.
+
+\subsection{BCryptJS}
+Passwords are never stored in plain text. BCryptJS applies an adaptive, salted,
+one-way hash (work factor~10), meaning that even a full database compromise does
+not directly expose user credentials. The same library is used when verifying a
+login and when hashing a new registration or staff account.
+
+\subsection{Supporting Middleware}
+Three smaller packages complete the server: \textbf{Dotenv} loads environment
+configuration from \code{.env} files; \textbf{CORS} enables safe cross-origin
+requests between the front end and the API during development; and
+\textbf{Morgan} logs HTTP requests to aid debugging and observability.
+
+\section{Database}
+\label{sec:database-choice}
+
+The relational database is \textbf{MySQL} with the \textbf{InnoDB} engine,
+charset \code{utf8mb4}, and collation \code{utf8mb4\_unicode\_ci}. Two properties
+made this the right choice over a document store. First, the domain is
+inherently relational: loans reference copies and members; copies reference
+titles; fines reference loans. Foreign keys and referential-integrity rules
+express these relationships directly and protect them at the storage layer.
+Second, InnoDB provides genuine ACID transactions and row-level locking, which
+the circulation engine depends on to guarantee that a single physical copy can
+never be lent twice at the same time. The \code{utf8mb4} charset is required to
+store Arabic text and emoji safely.
+
+\section{External Services and Integration}
+\label{sec:external-services}
+
+\subsection{Google Gemini API (AI Librarian)}
+The agentic AI librarian is powered by Google's Gemini model through its
+function-calling interface. The model is given a set of declared tools
+(search the catalogue, edit the cart, place and cancel holds, read the member
+account, navigate) and decides, in a bounded loop, which to call and how to
+interpret the results. This is what makes the assistant \emph{agentic} rather
+than conversational: it acts, it does not merely talk. Gemini function-calling
+is used when an API key is configured.
+
+\subsection{Deterministic Local Fallback}
+Because external AI services can be unavailable, rate-limited, or simply absent
+in an offline grading environment, the system ships a second engine. A local,
+deterministic, bilingual intent matcher executes \emph{the same tools} when no
+API key is present or when the remote call fails. The result is that the
+assistant is always functional: it degrades in fluency, not in capability. This
+dual-engine design is a central engineering decision of the project.
+
+\subsection{Google Fonts}
+Typography uses the Google Fonts families \textbf{Cairo} (for Arabic, RTL) and
+\textbf{Plus Jakarta Sans} (for English, LTR), with the full weight range. Both
+are designed for on-screen legibility, and pairing them keeps the bilingual
+interface coherent.
+
+\section{Development Tools and Orchestration}
+\label{sec:dev-tools}
+
+\subsection{Oxlint}
+Code quality is enforced with Oxlint, a Rust-based linter that runs very fast
+and catches syntax regressions and a range of idiomatic issues. It is wired into
+the project's \code{lint} script so it can be run as part of routine checks.
+
+\subsection{Concurrently}
+During development it is useful to run the API and the front-end server
+together. The \code{concurrently} package orchestrates multiple processes
+cross-platform, so the developer experience is consistent across operating
+systems.
+
+\subsection{Git and Version Control}
+The project is version-controlled with Git, and the source tree is organised so
+that each concern (front end under \code{src/}, back end under \code{server/})
+has its own clear location.
+
+\section{Technology Summary}
+\label{sec:tech-summary}
+
+Table~\ref{tab:techstack} consolidates the stack into a single reference,
+grouped by tier. It is intended to serve as a quick map for anyone maintaining
+the system in the future.
+
+\begin{table}[H]
+\centering
+\caption{Technology stack by tier.}
+\label{tab:techstack}
+\small
+\renewcommand{\arraystretch}{1.3}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.4cm} >{\raggedright\arraybackslash}p{3.5cm} X@{}}
+\toprule
+\rowcolor{primary!8}
+\textbf{\color{primary}Tier} & \textbf{\color{primary}Technology} & \textbf{\color{primary}Role in the system}\\
+\midrule
+\multirow{4}{*}{Presentation}
+ & React 19 & Declarative, component-based user interface.\\
+ & Vite 8 & Development server, HMR, and production bundling.\\
+ & React Router 7 & History-based client-side routing.\\
+ & Lucide React & Consistent SVG iconography.\\
+\midrule
+\multirow{3}{*}{Application}
+ & Node.js & Server runtime (event-driven I/O).\\
+ & Express & Modular REST API and middleware pipeline.\\
+ & JWT + BCryptJS & Stateless authentication and password hashing.\\
+\midrule
+Data
+ & MySQL (InnoDB) & Relational storage with ACID transactions and row locks.\\
+\midrule
+\multirow{3}{*}{Intelligence}
+ & Google Gemini & Function-calling agent for the AI librarian.\\
+ & Local fallback engine & Deterministic bilingual engine when Gemini is unavailable.\\
+ & \code{mysql2} & Pooled driver with prepared statements and transactions.\\
+\midrule
+Tooling
+ & Oxlint, Concurrently & Linting and multi-process orchestration.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{keybox}[Why this stack --- in one sentence]
+Every layer was chosen to keep one property intact end-to-end: \emph{data
+integrity you can trust}. A relational database with real transactions, an API
+whose SQL is visible, and a front end that reflects the truth of that database
+are the technical embodiment of the system's central promise.
+\end{keybox}

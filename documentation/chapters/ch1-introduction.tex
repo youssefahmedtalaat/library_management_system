@@ -1,0 +1,166 @@
+% ============================================================================
+%  Chapter 1 — Introduction
+% ============================================================================
+\chapter{Introduction}
+\label{ch:introduction}
+
+\section{Background and Motivation}
+\label{sec:background}
+
+Libraries are among the oldest knowledge institutions in human civilisation,
+and their role has never been limited to storing printed material. A library is
+a \emph{service}: it decides what to acquire, how to describe it, how to make it
+discoverable, how to lend it fairly, and how to recover it. Each of these
+activities is a small information system in its own right, and when they are
+held together by manual records the whole operation becomes fragile. Borrowing
+is written on paper slips, inventory is tracked in spreadsheets, reservations
+are managed by memory, and overdue penalties are calculated by hand. The result
+is predictable: duplicated catalogue records, physical copies that cannot be
+located, members who are told a book is available when it is not, and staff who
+spend their day reconciling books rather than serving readers.
+
+The pressure to modernise has intensified for two reasons. First, patrons now
+arrive with the expectations of the modern web: instant search across a
+catalogue, transparent real-time availability, self-service actions, and
+intelligent recommendations. Second, the cost of building such systems has
+fallen dramatically. A well-chosen open-source stack --- a modern JavaScript
+framework, a relational database, and a lightweight API layer --- can now
+deliver, at academic-project scale, capabilities that once required commercial
+integrated library systems. The gap between what a library \emph{needs} and what
+a small team \emph{can build} has never been smaller.
+
+This project sits in that gap. Its motivation is straightforward: to demonstrate
+that a complete, honest, production-quality library management platform can be
+designed and implemented from first principles by a student team, with real
+attention to the hard parts --- concurrency, data integrity, role separation,
+and the responsible use of artificial intelligence --- rather than a superficial
+mock-up that merely looks like one.
+
+\section{Problem Statement}
+\label{sec:problem}
+
+Manual library workflows break down at several specific points, and it is worth
+naming them precisely because each one becomes a design requirement later in
+this report.
+
+\begin{enumerate}
+  \item \textbf{Ambiguity between a title and a copy.} A catalogue may say that a
+        book is ``in the library'' while every physical copy of it is on loan.
+        Paper systems cannot reliably distinguish the \emph{intellectual work}
+        from the \emph{printed items} that represent it.
+  \item \textbf{Unsafe concurrent operations.} When two staff members issue
+        loans at the same time, or a return races against a new checkout, a
+        naive system can double-issue the same copy or lose a fine.
+  \item \textbf{Opaque policies.} Loan durations, renewal limits, fine rates,
+        and hold windows are often informal. Nobody can state them precisely,
+        and they cannot be changed without confusion.
+  \item \textbf{Unfair or invisible queues.} Reservations for popular titles are
+        handled informally, so queue position and the ``who gets it next''
+        decision are neither transparent nor auditable.
+  \item \textbf{No self-service and no transparency for members.} Patrons
+        cannot see their due dates, remaining quota, or outstanding fines and
+        must visit the desk for every routine question.
+  \item \textbf{No accountability.} Sensitive actions --- issuing loans,
+        settling fines, changing policies, provisioning staff --- leave no
+        trustworthy record of who did what and when.
+\end{enumerate}
+
+The Smart Library Management System addresses each of these points directly.
+It is built around an explicit separation of title and copy, it executes
+lending inside ACID transactions with row-level locking, it externalises all
+lending policy into a configurable rule set, it makes hold queues and their
+positions visible, it gives members a self-service portal, and it writes an
+append-only audit log for every sensitive staff action. A signature addition is
+an \emph{agentic} AI librarian that helps members act on the catalogue in
+natural language, while remaining strictly bounded by the same permissions
+that govern a human user.
+
+\section{Objectives}
+\label{sec:objectives}
+
+The project pursues the following objectives, which together define the scope
+of what ``complete'' means for this system:
+
+\begin{enumerate}
+  \item \textbf{A trustworthy circulation engine.} Implement item-level lending
+        with atomic checkouts and check-ins, automatic overdue-fine assessment
+        in Egyptian Pounds (EGP), and enforceable, configurable policies.
+  \item \textbf{A complete bibliographic catalogue.} Model titles, authors,
+        categories, and individually barcode-tagged physical copies with exact
+        shelf locations, capable of precise search and availability filtering.
+  \item \textbf{Fair priority reservations.} Provide hold queues with explicit
+        queue positions, an availability-driven pickup window, and clean
+        cancellation semantics.
+  \item \textbf{Strict role separation.} Deliver three coherent portals ---
+        Member, Librarian, and Administrator --- guarded by Role-Based Access
+        Control at both the API and the interface.
+  \item \textbf{Member self-service.} Let members view loans, countdowns,
+        quota, holds, and fines, and renew their own loans within policy.
+  \item \textbf{Governance and accountability.} Give administrators control over
+        staff accounts and circulation policies, backed by an immutable audit
+        trail.
+  \item \textbf{An agentic AI librarian.} Build an assistant that performs real
+        catalogue and account actions through tool calls, with a deterministic
+        bilingual fallback for offline or keyless operation, and with strict
+        permission and privacy boundaries.
+  \item \textbf{A polished, accessible interface.} Deliver an Arabic-first,
+        fully bilingual (RTL/LTR), light/dark, responsive user experience with a
+        consistent design system.
+\end{enumerate}
+
+\section{Scope and Delimitations}
+\label{sec:scope}
+
+The system deliberately focuses on \emph{physical} library circulation ---
+printed copies that are described bibliographically and tracked individually
+--- rather than on e-book lending or digital rights management. It manages the
+lifecycle of a physical item from acquisition and cataloguing, through
+discovery, loan, reservation, and return, to fine settlement. It does not
+attempt acquisitions budgeting, supplier management, or inter-library loan
+networking, which belong to broader library ERP suites.
+
+Likewise, the AI assistant is scoped as a \emph{tool-using agent} that operates
+on the catalogue and a member's own account. It is explicitly \emph{not} granted
+the ability to run arbitrary queries, alter administrative settings, manage
+staff accounts, or read other members' private data. This boundary is a
+deliberate safety decision and is discussed in detail in
+Chapter~\ref{ch:implementation}.
+
+\section{Methodology Overview}
+\label{sec:method-overview}
+
+The project was developed iteratively using an agile, Scrum-inspired process.
+Work proceeded in short sprints, each delivering a slice of vertical
+functionality --- a working catalogue, then a working circulation desk, then
+reservations, then the AI assistant --- rather than layering horizontal
+technical scaffolding first. Requirements were captured as a prioritised
+product backlog and refined sprint by sprint. Chapter~\ref{ch:methodology}
+describes this process, the tools that supported it, and how it shaped the
+system.
+
+\section{Report Organisation}
+\label{sec:organisation}
+
+The remainder of this report is organised as follows.
+
+\begin{itemize}
+  \item \textbf{Chapter~\ref{ch:introduction} --- Introduction.} Background,
+        problem statement, objectives, scope, and this roadmap.
+  \item \textbf{Chapter~\ref{ch:tools} --- Tools and Technologies.} The
+        languages, frameworks, database, libraries, external services, and
+        development tools used to build the system, with the reasoning behind
+        each choice.
+  \item \textbf{Chapter~\ref{ch:methodology} --- Methodology.} The agile
+        process, roles, sprint planning, the product backlog, and the
+        requirements (functional and non-functional) that drove the work.
+  \item \textbf{Chapter~\ref{ch:design} --- System Design.} The architecture,
+        the data model and entity--relationship diagram, the module
+        decomposition, the security model, and the design system.
+  \item \textbf{Chapter~\ref{ch:implementation} --- Implementation and
+        Features.} How each feature was realised, with annotated screenshots of
+        the working system, including the agentic AI librarian.
+  \item \textbf{Chapter~\ref{ch:conclusion} --- Conclusions and Future Work.}
+        What was achieved, what was learned, and the roadmap ahead.
+  \item \textbf{Appendices.} The full REST API reference, the database schema,
+        and the references.
+\end{itemize}
